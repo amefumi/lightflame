@@ -26,7 +26,7 @@ Rerun everything with `node tests/run.js`
 | Acceptance AT-01 to AT-09, AT-11 and AT-12 (real UI) | 11 pass | 11 pass | — |
 | AT-10 on 10 real samples | 10 pass | 10 pass | — |
 | `samples/index.json` matches the sample files | — | — | pass |
-| perf script checks: fixture and 6 real files ([below](#perf-script-input-and-self-by-offset)) | — | — | 7 pass |
+| perf script checks: fixture, the `.perf` sample and 5 more real files ([below](#perf-script-input-and-self-by-offset)) | — | — | 7 pass |
 
 Unit tests cover parsing (folded, SVG and `perf script`), path selection and
 search coverage, aggregation, context propagation, self by offset, faddr2line
@@ -59,7 +59,10 @@ a dialog, makes any network request, or shows `null`, `undefined`, `NaN` or
 
 Ten real profiles from the project owner's perf captures are in
 [samples/](../samples/) and listed in [samples/index.json](../samples/index.json).
-Below they are referred to as S1–S10. Expectations were derived independently by
+Below they are referred to as S1–S10. An eleventh sample,
+`devmem-iouring-client-1conn.perf`, is `perf script` output; it is checked with
+the other perf script files (see
+[perf script input and Self by offset](#perf-script-input-and-self-by-offset)). Expectations were derived independently by
 [tests/oracle.py](../tests/oracle.py). It reads the folded lines
 directly, or the SVG titles and geometry, and rebuilds SVG ancestry by midpoint
 containment, not the viewer's interval sweep.
@@ -131,7 +134,7 @@ with `--perf-script=FILE,...`:
 | File | Size | Samples | Frames | Tree vs stackcollapse-perf.pl | `_[k]` vs `--kernel` | Offsets vs oracle |
 |---|---|---|---|---|---|---|
 | `tests/fixtures/perf-script.perf` (synthetic) | 16,271 B | 19 | 47 | all 47 paths equal | 3 module, 1 vDSO symbol | 10 weights equal |
-| Kernel profile: devmem io_uring client, Linux 6.18.20 (local capture) | 7,007,618 B | 5,163 | 2,092 | all 2,092 paths equal | 44 module, 1 vDSO symbol | 2,676 weights equal |
+| `samples/devmem-iouring-client-1conn.perf`: devmem io_uring client, Linux 6.18.20 | 6,862,130 B | 5,163 | 2,092 | all 2,092 paths equal | 44 module, 1 vDSO symbol | 2,676 weights equal |
 | Capture of S5 (`perf_core_119.perf`, with inlined frames) | 15,005,506 B | 11,235 | 7,600 | all 7,600 paths equal | 46 module symbols | 2,777 weights equal |
 | Capture of S8 (`perf_core_1.perf`, mostly user space, C++) | 15,187,849 B | 11,948 | 1,877 | all 1,877 paths equal | 34 module, 1 vDSO symbol | 1,399 weights equal |
 | Capture of S3 (`perf_core_31.perf`) | 22,548,850 B | 11,258 | 15,136 | all 15,136 paths equal | 41 module, 1 vDSO symbol | 2,369 weights equal |
@@ -139,8 +142,11 @@ with `--perf-script=FILE,...`:
 | The same program recorded without `-g` | 187,893 B | 1,270 | 8 | stackcollapse-perf.pl folds nothing | — | 20 weights equal |
 
 The captures of S3, S5 and S8 give the same frame counts as those samples,
-which `stackcollapse-perf.pl` folded from these files. Except where stated,
-the real captures are not in the repository. The `perf script` file of S1's
+which `stackcollapse-perf.pl` folded from these files. Apart from the
+io_uring sample, the real captures are not in the repository. In that sample
+the path of one locally built binary was replaced by `/opt/kperf/server`;
+LightFlame reads the same tree, weights and offsets from it as from the
+original capture. The `perf script` file of S1's
 capture (81 MB, 45,093 samples) gives the same 25,854 frames as
 `samples/devmem-kperf-client-4c4t4s.folded`, with identical weights and total
 704,779,558,855.
@@ -155,7 +161,7 @@ Import of real `perf script` files (parse / first render, ms, Chromium / Firefox
 
 | File | Size | Samples | Frames | Parse | Render | Self by offset panel |
 |---|---|---|---|---|---|---|
-| Kernel profile above | 7.0 MB | 5,163 | 2,092 | 241 / 228 | 22 / 22 | 19 / 22 |
+| io_uring sample above | 6.9 MB | 5,163 | 2,092 | 241 / 228 | 22 / 22 | 19 / 22 |
 | Largest local capture (devmem kperf baseline client) | 83 MB | 45,617 | 17,443 | 1,621 / 1,741 | 28 / 24 | 15 / 21 |
 
 ## Performance

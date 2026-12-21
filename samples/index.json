@@ -1,11 +1,17 @@
 {
-  "about": "Real Linux perf profiles bundled with LightFlame. The Example button loads one at random when the page is served over http(s); tests/run.js checks every file against tests/oracle.py.",
+  "about": "Real Linux perf profiles bundled with LightFlame. The Example button loads one at random when the page is served over http(s); tests/run.js checks the .svg and .folded files against tests/oracle.py and the perf script (.perf) file against tests/perfscript_oracle.py.",
   "samples": [
+    {
+      "file": "devmem-iouring-client-1conn.perf",
+      "format": "perf-script",
+      "bytes": 6862130,
+      "description": "devmem io_uring run, one connection, client: perf script output with instruction offsets; open a function such as net_devmem_put_net_iov to see Self by offset"
+    },
     {
       "file": "devmem-kperf-client-4c4t4s.folded",
       "format": "folded",
       "bytes": 4171314,
-      "description": "kperf devmem baseline run, client process: folded stacks (largest sample)"
+      "description": "kperf devmem baseline run, client process: folded stacks (largest folded sample)"
     },
     {
       "file": "devmem-kperf-client-4c4t4s.svg",

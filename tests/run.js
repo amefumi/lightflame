@@ -33,7 +33,7 @@ const HARNESS = fs.readFileSync(path.join(__dirname, 'harness.js'), 'utf8');
 // A fake https origin answered from the repository files, to test the page as
 // it runs on GitHub Pages without any real network access.
 const SERVED_ORIGIN = 'https://lightflame.test/';
-const MIME = { '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.folded': 'text/plain', '.md': 'text/plain', '.png': 'image/png' };
+const MIME = { '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.folded': 'text/plain', '.perf': 'text/plain', '.md': 'text/plain', '.png': 'image/png' };
 const UNIT = fs.readFileSync(path.join(__dirname, 'unit.test.js'), 'utf8');
 
 function parseArgs(argv) {
@@ -209,14 +209,15 @@ function checkManifest() {
     rec.notes.push('no samples/index.json');
     return rec;
   }
-  const files = fs.readdirSync(dir).filter((f) => /\.(svg|folded)$/.test(f)).sort();
+  const files = fs.readdirSync(dir).filter((f) => /\.(svg|folded|perf)$/.test(f)).sort();
   const listed = (m.samples || []).map((x) => x.file).sort();
   if (JSON.stringify(files) !== JSON.stringify(listed)) rec.failures.push('files ' + JSON.stringify(files) + ' vs listed ' + JSON.stringify(listed));
   for (const x of m.samples || []) {
     const f = path.join(dir, x.file);
     if (!fs.existsSync(f)) continue;
     if (fs.statSync(f).size !== x.bytes) rec.failures.push(x.file + ': bytes ' + x.bytes + ' != ' + fs.statSync(f).size);
-    if (x.format !== (x.file.endsWith('.svg') ? 'svg' : 'folded')) rec.failures.push(x.file + ': wrong format');
+    const format = x.file.endsWith('.svg') ? 'svg' : x.file.endsWith('.perf') ? 'perf-script' : 'folded';
+    if (x.format !== format) rec.failures.push(x.file + ': wrong format');
     if (!x.description) rec.failures.push(x.file + ': no description');
   }
   rec.notes.push(listed.length + ' samples listed');
@@ -241,7 +242,10 @@ function loadCore() {
  */
 function perfScriptChecks(args) {
   const LF = loadCore();
-  const files = [fixturePath('perf-script.perf'), ...args.perfScripts];
+  // The fixture, every perf script sample in samples/, and any --perf-script files.
+  const samplesDir = path.join(ROOT, 'samples');
+  const samplePerf = fs.existsSync(samplesDir) ? fs.readdirSync(samplesDir).filter((f) => f.endsWith('.perf')).sort().map((f) => path.join(samplesDir, f)) : [];
+  const files = [fixturePath('perf-script.perf'), ...samplePerf, ...args.perfScripts];
   const collapse = args.flamegraph && path.join(args.flamegraph, 'stackcollapse-perf.pl');
   const haveCollapse = collapse && fs.existsSync(collapse);
   const out = [];
