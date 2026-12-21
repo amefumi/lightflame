@@ -1,5 +1,7 @@
 # LightFlame
 
+Use it online at **https://amefumi.github.io/lightflame/**
+
 A lightweight, offline viewer for Linux `perf` flame graphs. Open an existing
 FlameGraph SVG or a folded stack file, and LightFlame lets you:
 
@@ -15,7 +17,7 @@ or framework, and your profile never leaves the browser.
 
 ## Quick start
 
-Use it online at **https://amefumi.github.io/lightflame/**, or offline:
+Use the [hosted page](https://amefumi.github.io/lightflame/), or offline:
 
 1. Download [`lightflame.html`](lightflame.html).
 2. Open it in a current Chromium-based browser or Firefox (double-click works; `file://` is fine).
