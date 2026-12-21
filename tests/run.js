@@ -2,7 +2,7 @@
 /* LightFlame test runner.
  *
  *   node tests/run.js [--browsers=chromium,firefox] [--samples=DIR] [--no-samples]
- *                     [--node-only] [--flamegraph=DIR] [--out=DIR]
+ *                     [--node-only] [--flamegraph=DIR] [--perf-script=FILE,...] [--out=DIR]
  *
  * 1. Unit tests in Node (core only; SVG tests need a DOMParser and are skipped).
  * 2. Unit tests inside lightflame.html in each browser (Playwright).
@@ -10,6 +10,9 @@
  *    file:// (and, for AT-11, from a fake https origin served from the repo).
  * 4. AT-10: every .svg/.folded in samples/ against tests/oracle.py, plus paired
  *    folded/SVG comparisons and timings.
+ * 5. perf script input (the fixture, plus any --perf-script files): offsets
+ *    against tests/perfscript_oracle.py and, with --flamegraph, the call tree
+ *    against stackcollapse-perf.pl itself.
  * Every network request is blocked; Bootlin is stubbed so links can be checked offline.
  * Writes tests/output/report.json and report.md. Exit code 1 on any failure.
  *
@@ -39,6 +42,7 @@ function parseArgs(argv) {
     samples: path.join(ROOT, 'samples'),
     out: path.join(__dirname, 'output'),
     flamegraph: process.env.FLAMEGRAPH_DIR || '',
+    perfScripts: [],
     noSamples: false,
     nodeOnly: false,
   };
@@ -51,9 +55,10 @@ function parseArgs(argv) {
     else if (k === 'no-samples') a.noSamples = true;
     else if (k === 'node-only') a.nodeOnly = true;
     else if (k === 'flamegraph') a.flamegraph = path.resolve(v);
+    else if (k === 'perf-script') a.perfScripts.push(...v.split(',').filter(Boolean).map((f) => path.resolve(f)));
     else if (k === 'out') a.out = path.resolve(v);
     else {
-      console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 16).join('\n'));
+      console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 19).join('\n'));
       process.exit(k === 'help' ? 0 : 2);
     }
   }
@@ -219,6 +224,135 @@ function checkManifest() {
   return rec;
 }
 
+/** The LightFlame core in a Node sandbox (no DOM). */
+function loadCore() {
+  const sandbox = { console, TextEncoder, TextDecoder };
+  vm.createContext(sandbox);
+  vm.runInContext(extractScript(fs.readFileSync(HTML, 'utf8'), 'lightflame-core'), sandbox, { filename: 'lightflame-core' });
+  return sandbox.LightFlame;
+}
+
+/**
+ * perf script input, checked outside the viewer: self-by-offset weights
+ * against tests/perfscript_oracle.py, and (with --flamegraph) the call tree
+ * against stackcollapse-perf.pl. The only allowed differences from
+ * `stackcollapse-perf.pl --kernel` are the deliberate ones: kernel-module
+ * frames are annotated _[k], [vdso]/[vsyscall] frames are not.
+ */
+function perfScriptChecks(args) {
+  const LF = loadCore();
+  const files = [fixturePath('perf-script.perf'), ...args.perfScripts];
+  const collapse = args.flamegraph && path.join(args.flamegraph, 'stackcollapse-perf.pl');
+  const haveCollapse = collapse && fs.existsSync(collapse);
+  const out = [];
+  for (const file of files) {
+    const rec = { id: 'perf script ' + path.basename(file), title: 'perf script input', status: 'pass', failures: [], notes: [] };
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      const t0 = Date.now();
+      const p = LF.importText(path.basename(file), text);
+      const ms = Date.now() - t0;
+      rec.notes.push(fmtN(text.length) + ' bytes, ' + fmtN(p.stats.samples) + ' samples, ' + fmtN(p.stats.nodes) + ' frames, parsed in ' + ms + ' ms (Node)');
+      // Every sample's weight is attributed to exactly one offset (or "none").
+      let bad = 0;
+      for (const n of p.nodes) {
+        let sum = 0;
+        if (n.hot) for (const e of n.hot.values()) sum += e.none + Array.from(e.w.values()).reduce((a, b) => a + b, 0);
+        if (sum !== n.self) bad++;
+      }
+      if (bad) rec.failures.push(bad + ' frame(s) whose offsets do not add up to their self weight');
+
+      // Offsets against the independent oracle (C-identifier symbols).
+      const r = spawnSync('python3', [path.join(__dirname, 'perfscript_oracle.py'), file], { encoding: 'utf8', maxBuffer: 1 << 28 });
+      if (r.status !== 0) rec.failures.push('perfscript_oracle.py failed: ' + r.stderr.split('\n').slice(-2).join(' '));
+      else {
+        const want = new Map(JSON.parse(r.stdout).offsets.map(([s, d, o, w]) => [s + '\u0000' + d + '\u0000' + o, w]));
+        const got = new Map();
+        for (const n of p.nodes) {
+          if (!n.hot) continue;
+          // e.sym is the function the offsets count from (for inlined code, the containing one).
+          for (const e of n.hot.values()) {
+            if (!/^[A-Za-z_][\w.]*$/.test(e.sym)) continue;
+            for (const [off, w] of e.w) {
+              const k = e.sym + '\u0000' + e.dso + '\u0000' + off;
+              got.set(k, (got.get(k) || 0) + w);
+            }
+          }
+        }
+        let diff = 0;
+        const ex = [];
+        for (const k of new Set([...want.keys(), ...got.keys()])) {
+          if (want.get(k) !== got.get(k)) {
+            diff++;
+            if (ex.length < 3) ex.push(k.replace(/\u0000/g, ' ') + ': oracle ' + want.get(k) + ', viewer ' + got.get(k));
+          }
+        }
+        if (diff) rec.failures.push(diff + ' (symbol, dso, offset) weights differ from perfscript_oracle.py: ' + ex.join('; '));
+        else rec.notes.push(fmtN(want.size) + ' (symbol, dso, offset) self weights match perfscript_oracle.py');
+      }
+
+      if (haveCollapse) {
+        const fold = (extra) => {
+          const c = spawnSync('perl', [collapse, ...extra, file], { encoding: 'utf8', maxBuffer: 1 << 30 });
+          return c.stdout.trim() ? LF.importText('collapsed.folded', c.stdout) : null;
+        };
+        const plain = fold([]);
+        if (!plain) {
+          rec.notes.push('stackcollapse-perf.pl folded nothing (perf script without call chains); tree comparison skipped');
+        } else {
+          const weights = (q, strip) => {
+            const m = new Map();
+            for (const n of q.nodes) {
+              if (!n.depth) continue;
+              const k = LF.pathOf(n).map((x) => (strip ? LF.splitAnnotation(x.name).base : x.name)).join('\u0001');
+              const e = m.get(k) || [0, 0];
+              e[0] += n.total;
+              e[1] += n.self;
+              m.set(k, e);
+            }
+            return m;
+          };
+          const a = weights(p, true);
+          const b = weights(plain, false);
+          let diff = 0;
+          for (const k of new Set([...a.keys(), ...b.keys()])) if (JSON.stringify(a.get(k)) !== JSON.stringify(b.get(k))) diff++;
+          if (diff) rec.failures.push(diff + ' path(s) differ from stackcollapse-perf.pl (annotations removed)');
+          else rec.notes.push('all ' + fmtN(b.size) + ' paths and weights equal stackcollapse-perf.pl');
+          // Annotation differences against --kernel must come from module or vDSO frames.
+          const kern = fold(['--kernel']);
+          const dsos = new Map();
+          for (const m of text.matchAll(/^\s+\w+\s+(.+?)(?:\+0x[0-9a-f]+)? \((.*)\)\s*$/gm)) {
+            if (!dsos.has(m[1])) dsos.set(m[1], new Set());
+            dsos.get(m[1]).add(m[2]);
+          }
+          const annotated = (q) => new Set(Array.from(q.symbolIndex.keys()).filter((x) => x.endsWith('_[k]')).map((x) => x.slice(0, -4)));
+          const ours = annotated(p);
+          const theirs = annotated(kern);
+          const from = (name, test) => {
+            const inner = /^\[(.+)\]$/.exec(name);
+            const ds = dsos.get(name) || (inner ? new Set(Array.from(dsos.values()).flatMap((s) => Array.from(s)).filter((d) => d.replace(/.*\//, '') === inner[1])) : new Set());
+            return Array.from(ds).some(test);
+          };
+          const onlyOurs = Array.from(ours).filter((x) => !theirs.has(x));
+          const onlyTheirs = Array.from(theirs).filter((x) => !ours.has(x));
+          const badOurs = onlyOurs.filter((x) => !from(x, (d) => /\.ko(\.(xz|gz|zst))?$/.test(d)));
+          const badTheirs = onlyTheirs.filter((x) => !from(x, (d) => /^\[(vdso|vdso32|vdsox32|vsyscall|vectors|uprobes|heap|stack)\]$|^\[anon/.test(d)));
+          if (badOurs.length || badTheirs.length) rec.failures.push('unexpected _[k] differences from stackcollapse-perf.pl --kernel: ' + badOurs.concat(badTheirs).slice(0, 5).join(', '));
+          else rec.notes.push('_[k] differs from --kernel only on ' + onlyOurs.length + ' module and ' + onlyTheirs.length + ' vDSO symbol(s), as intended');
+        }
+      } else {
+        rec.notes.push('stackcollapse-perf.pl comparison needs --flamegraph=DIR');
+      }
+    } catch (e) {
+      rec.failures.push('exception: ' + String(e.message).split('\n')[0]);
+    }
+    if (rec.failures.length) rec.status = 'fail';
+    out.push(rec);
+  }
+  return out;
+}
+const fmtN = (n) => n.toLocaleString('en-US');
+
 async function acceptance(env) {
   const results = [];
   const manifest = readManifest();
@@ -243,10 +377,10 @@ async function acceptance(env) {
       await fn(page, t);
       const stray = await page.evaluate(() => {
         const text = ['#profile-info', '#banners', '.sidebar', '#sandwich-center', '.graph-toolbar'].map((q) => (document.querySelector(q) || {}).innerText || '').join('\n');
-        const m = /\b(null|undefined|NaN)\b/.exec(text);
+        const m = /\b(null|undefined|NaN)\b|\[object [A-Za-z]+\]/.exec(text);
         return m ? text.slice(Math.max(0, m.index - 40), m.index + 20) : '';
       });
-      t.ok(!stray, 'no stray null/undefined/NaN in the UI: …' + stray + '…');
+      t.ok(!stray, 'no stray null/undefined/NaN/[object …] in the UI: …' + stray + '…');
     } catch (e) {
       rec.failures.push('exception: ' + String(e.message).split('\n')[0]);
     }
@@ -532,6 +666,70 @@ async function acceptance(env) {
     }
     t.ok(env.served.slice(servedBefore).some((u) => u.endsWith('/samples/index.json')), 'manifest fetched from the same origin');
     t.note('site root redirected to lightflame.html; picked ' + seen.join(', '));
+  });
+
+  await at('AT-12', 'perf script: self by offset, scope, faddr2line lines', async (page, t) => {
+    const rowsOf = (sel) => page.$$eval(sel + ' tbody tr', (trs) => trs.map((tr) => [(tr.cells[0].firstElementChild || tr.cells[0]).textContent.trim(), (tr.cells[1].textContent.match(/[\d.]+%/) || [''])[0]]));
+    const r = await openFile(page, fx('perf-script.perf'));
+    t.ok(r.ok, 'import succeeds: ' + r.error);
+    t.eq(await page.textContent('#info-format'), 'perf script · 19 samples · _[k]', 'format and sample count');
+    t.eq(await page.textContent('#info-total'), 'Total 1,432 cycles:P', 'periods of the first event are the weights');
+    t.ok((await page.textContent('#warnings-body')).includes('Only cycles:P samples are shown'), 'skipped event reported');
+    await doSearch(page, 'net_devmem_put_net_iov', true);
+    t.eq(await page.$$eval('#search-results .result .r-w', (e) => e.map((x) => x.textContent)), ['850 · 59.36%', '150 · 10.47%'], 'both paths found');
+    await page.click('#search-results .result:nth-child(1) .result-main');
+    let sum = await page.textContent('#hot-summary');
+    t.ok(sum.includes('Self 1,000 cycles:P (69.83% of profile) over all 2 paths, sampled at 5 offsets'), 'whole-function summary: ' + sum);
+    t.eq(await rowsOf('#hot-table'), [['+0x1f', '79.00%'], ['+0x0', '8.00%'], ['+0xe', '6.40%'], ['+0x24', '4.20%'], ['+0x12', '2.40%']], 'offsets by weight');
+    t.eq(await page.$$eval('#hot-plot .hs-bar', (e) => e.length), 5, 'one bar per offset');
+    await page.hover('#hot-plot .hs-bar');
+    t.eq(await page.textContent('#tooltip .tip-name'), 'net_devmem_put_net_iov+0x1f', 'bar tooltip names the offset');
+    await page.click('#hot-scope-path');
+    sum = await page.textContent('#hot-summary');
+    t.ok(sum.includes('Self 850') && sum.includes('on this path'), 'path scope: ' + sum);
+    t.eq((await rowsOf('#hot-table'))[0], ['+0x1f', '81.18%'], 'path scope weights');
+    await page.click('#hot-scope-function');
+    const want = './scripts/faddr2line vmlinux net_devmem_put_net_iov+0x1f net_devmem_put_net_iov+0x0 net_devmem_put_net_iov+0xe net_devmem_put_net_iov+0x24 net_devmem_put_net_iov+0x12';
+    t.eq(await page.inputValue('#hot-cmd'), want, 'faddr2line command');
+    await page.click('#hot-copy');
+    const copied = await page
+      .waitForFunction(() => /^(Copied|Select and copy it)$/.test(document.getElementById('hot-copy').textContent), null, { timeout: 5000 })
+      .then(() => true, () => false);
+    t.ok(copied, 'copy gives feedback');
+    const f2l = fs.readFileSync(fx('faddr2line-devmem.txt'), 'utf8');
+    await page.fill('#hot-paste', f2l);
+    await page.click('#hot-apply');
+    t.eq(await rowsOf('#hot-lines'), [['net/core/devmem.c:354', '92.00%'], ['net/core/devmem.c:353', '8.00%']], 'hot lines of the function');
+    t.ok((await page.textContent('#hot-table')).includes('via __refcount_sub_and_test'), 'inline chain shown per offset');
+    t.eq(await page.textContent('.hs-axis span:last-child'), '+0x90 (end)', 'function size from faddr2line');
+    await page.fill('#bootlin-version', 'v6.6');
+    t.eq(await page.getAttribute('#hot-lines a.hs-src-link', 'href'), 'https://elixir.bootlin.com/linux/v6.6/source/net/core/devmem.c#L354', 'source line links follow the Bootlin version');
+    t.eq(await page.getAttribute('#hot-lines a.hs-src-link', 'rel'), 'noopener noreferrer', 'link rel');
+    await page.click('#hot-table tbody tr:nth-child(3)');
+    t.ok(await page.$eval('#hot-plot .hs-bar[data-off="14"]', (e) => e.classList.contains('sel')), 'selecting a row marks its bar');
+    await page.click('#hot-scope-path');
+    t.eq(await rowsOf('#hot-lines'), [['net/core/devmem.c:354', '92.94%'], ['net/core/devmem.c:353', '7.06%']], 'pasted lines follow the scope');
+    await page.click('#hot-scope-function');
+    t.ok(!(await page.isVisible('#hot-paste')), 'the faddr2line section folds away once lines are shown');
+    await page.click('#hot-src summary');
+    await page.fill('#hot-paste', f2l.replace(/\/0x90:/g, '/0x20:'));
+    await page.click('#hot-apply');
+    const warnText = await page.$$eval('#hot-block .hs-msg.warn-text', (e) => e.filter((x) => x.offsetParent !== null).map((x) => x.textContent).join(' '));
+    t.ok(warnText.includes('beyond the end'), 'a different build is detected and the warning is visible: ' + warnText);
+    await page.click('#hot-src summary');
+    await page.click('#hot-clear');
+    t.eq(await page.$('#hot-lines'), null, 'lines cleared');
+    await page.click('#aggregate-btn');
+    t.ok((await page.textContent('#hot-summary')).includes('Self 1,000'), 'sandwich center shows the whole function');
+    t.eq(await page.$('#hot-scope-path'), null, 'no path scope in the sandwich');
+    await doSearch(page, 'mlx5e_poll_rx_cq', true);
+    await page.click('#search-results .result:nth-child(1) .result-main');
+    t.ok((await page.textContent('.hs-dso')).includes('mlx5_core.ko'), 'module binary shown');
+    t.ok((await page.inputValue('#hot-cmd')).startsWith('./scripts/faddr2line drivers/net/ethernet/mellanox/mlx5/core/mlx5_core.ko mlx5e_poll_rx_cq+0x13f'), 'module object file in the build tree');
+    await openFile(page, fx('example.folded'));
+    await doSearch(page, 'copy', true);
+    await page.click('#search-results .result:nth-child(1) .result-main');
+    t.ok((await page.textContent('#hot-block')).includes('Open perf script output'), 'folded input explains what is needed');
   });
 
   return results;
@@ -838,8 +1036,9 @@ async function main() {
 
   report.unit.node = await runNodeUnit(fixtures);
   let failed = report.unit.node.filter((r) => r.status === 'fail').length;
-  report.repo = [checkManifest()];
+  report.repo = [checkManifest(), ...perfScriptChecks(args)];
   failed += report.repo.filter((r) => r.status === 'fail').length;
+  if (!args.flamegraph) report.notRun.push('perf script call trees against stackcollapse-perf.pl: pass --flamegraph=DIR to include it.');
 
   let sampleFiles = [];
   let expectations = [];

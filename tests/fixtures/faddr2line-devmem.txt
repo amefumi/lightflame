@@ -1,0 +1,30 @@
+net_devmem_put_net_iov+0x1f/0x90:
+__refcount_sub_and_test at include/linux/refcount.h:394
+(inlined by) __refcount_dec_and_test at include/linux/refcount.h:432
+(inlined by) refcount_dec_and_test at include/linux/refcount.h:450
+(inlined by) net_devmem_dmabuf_binding_put at net/core/devmem.h:135
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354
+
+net_devmem_put_net_iov+0x0/0x90:
+net_devmem_put_net_iov at net/core/devmem.c:353
+
+net_devmem_put_net_iov+0xe/0x90:
+net_devmem_iov_binding at net/core/devmem.h:110
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354
+
+net_devmem_put_net_iov+0x24/0x90:
+__refcount_sub_and_test at include/linux/refcount.h:399
+(inlined by) __refcount_dec_and_test at include/linux/refcount.h:432
+(inlined by) refcount_dec_and_test at include/linux/refcount.h:450
+(inlined by) net_devmem_dmabuf_binding_put at net/core/devmem.h:135
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354
+
+net_devmem_put_net_iov+0x12/0x90:
+arch_atomic_fetch_add at arch/x86/include/asm/atomic.h:93
+(inlined by) raw_atomic_fetch_sub_release at include/linux/atomic/atomic-arch-fallback.h:949
+(inlined by) atomic_fetch_sub_release at include/linux/atomic/atomic-instrumented.h:401
+(inlined by) __refcount_sub_and_test at include/linux/refcount.h:389
+(inlined by) __refcount_dec_and_test at include/linux/refcount.h:432
+(inlined by) refcount_dec_and_test at include/linux/refcount.h:450
+(inlined by) net_devmem_dmabuf_binding_put at net/core/devmem.h:135
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354

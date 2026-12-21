@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   LightFlame — a lightweight, offline viewer for Linux perf flame graphs.
-  Opens FlameGraph SVGs (flamegraph.pl) and folded stacks; everything runs in this page.
+  Opens FlameGraph SVGs (flamegraph.pl), folded stacks and perf script output;
+  everything runs in this page.
   Source: https://github.com/amefumi/lightflame · SPDX-License-Identifier: MIT
 -->
 <html lang="en">
@@ -26,7 +27,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { font: 13px/1.45 var(--sans); color: var(--text); background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 .mono { font-family: var(--mono); }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -169,6 +170,38 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .lvl.info { background: var(--info-bg); color: #1e40af; border: 1px solid var(--info-border); }
 .lvl.error { background: var(--err-bg); color: var(--err); border: 1px solid var(--err-border); }
 .sum-main { margin-bottom: 2px; }
+/* Self by offset */
+.hot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.hot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 2px; }
+.seg.small button { padding: 1px 8px; font-size: 11.5px; }
+.hs-groups { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0 2px; }
+.hs-groups button { border: 1px solid var(--border-strong); background: #fff; border-radius: 999px; padding: 0 8px; font-size: 11.5px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-groups button[aria-pressed="true"] { background: var(--accent-weak); border-color: #93c5fd; color: #1e3a8a; font-weight: 600; }
+.hs-dso { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.hs-plot { margin: 8px 0 2px; }
+.hs-track { position: relative; height: 48px; background: #f8fafc; border: 1px solid var(--border); border-radius: 4px; }
+.hs-bar { position: absolute; bottom: 0; width: 9px; margin-left: -4.5px; cursor: pointer; }
+.hs-bar::after { content: ""; position: absolute; left: 3.5px; bottom: 0; width: 2px; height: 100%; background: #2563eb; border-radius: 1px 1px 0 0; }
+.hs-bar:hover::after, .hs-bar.sel::after { background: #1e3a8a; left: 3px; width: 3px; }
+.hs-axis { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 1px; }
+.hs-sub { font-weight: 600; font-size: 12px; margin: 10px 0 2px; }
+.hs-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 2px; table-layout: fixed; }
+.hs-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; padding: 2px 4px; border-bottom: 1px solid var(--border); }
+.hs-table td { padding: 3px 4px; border-bottom: 1px solid #f1f5f9; vertical-align: top; overflow-wrap: anywhere; }
+.hs-table tbody tr { cursor: pointer; }
+.hs-table tbody tr:hover td { background: #f8fafc; }
+.hs-table tr.sel td { background: var(--accent-weak); }
+.hs-table .c-off { width: 64px; }
+.hs-table .c-w { width: 112px; }
+.hs-meter { display: inline-block; width: 52px; height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; vertical-align: middle; margin-right: 6px; }
+.hs-meter > span { display: block; height: 100%; background: #2563eb; border-radius: 3px; }
+.hs-via { color: var(--muted); font-size: 11px; }
+.hs-src { margin-top: 10px; }
+.hs-src summary { cursor: pointer; font-weight: 600; font-size: 12px; }
+.hs-cmd, .hs-paste { display: block; width: 100%; font-family: var(--mono); font-size: 11px; border: 1px solid var(--border-strong); border-radius: 6px; padding: 4px 6px; resize: vertical; margin: 4px 0; }
+.hs-cmd { background: #f8fafc; }
+.hs-row { display: flex; gap: 6px; margin: 4px 0; flex-wrap: wrap; align-items: center; }
+.hs-msg { font-size: 11.5px; margin-top: 3px; }
 @media (max-width: 900px) {
   main.layout { grid-template-columns: 1fr; grid-template-rows: minmax(300px, 1fr) auto; }
   .sidebar { max-height: 45vh; }
@@ -178,8 +211,8 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 <body>
 <header class="topbar">
   <div class="brand"><span class="logo" aria-hidden="true"></span>LightFlame</div>
-  <button type="button" class="btn" id="open-btn" title="Open a .svg or .folded file (or drop it anywhere)">Open…</button>
-  <input type="file" id="file-input" accept=".svg,.folded,.txt,.collapsed,.stacks,.out,image/svg+xml,text/plain" hidden>
+  <button type="button" class="btn" id="open-btn" title="Open a .svg, .folded or perf script file (or drop it anywhere)">Open…</button>
+  <input type="file" id="file-input" accept=".svg,.folded,.perf,.script,.txt,.collapsed,.stacks,.out,image/svg+xml,text/plain" hidden>
   <button type="button" class="btn" id="example-btn" title="Load a random sample profile (the built-in example when opened from disk)">Example</button>
   <div class="profile-info" id="profile-info"></div>
   <div class="seg" role="group" aria-label="Frame colors">
@@ -230,7 +263,8 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
       <div class="empty-state" id="empty-state">
         <div class="empty-card">
           <h2>Open a perf flame graph</h2>
-          <p>Drop a FlameGraph <strong>.svg</strong> (from flamegraph.pl) or a <strong>.folded</strong> stack file anywhere on this page, or choose one.</p>
+          <p>Drop a FlameGraph <strong>.svg</strong> (from flamegraph.pl), a <strong>.folded</strong> stack file or <strong>perf script</strong> output anywhere on this page, or choose one.</p>
+          <p class="small">perf script output also shows where in each function the self time was spent (Self by offset).</p>
           <p class="small">Files are read and analyzed locally in this page. Nothing is uploaded.</p>
           <div class="row">
             <button type="button" class="btn primary" id="empty-open-btn">Choose file…</button>
@@ -271,10 +305,11 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     </section>
   </aside>
 </main>
-<div id="drop-overlay" hidden>Drop one .svg or .folded file</div>
+<div id="drop-overlay" hidden>Drop one .svg, .folded or perf script file</div>
 <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 <script id="lightflame-core">
-/* LightFlame core — parsing, call tree, search, aggregation, contexts, Bootlin.
+/* LightFlame core — parsing, call tree, search, aggregation, contexts, Bootlin,
+ * self by offset.
  *
  * This file is the readable source of the <script id="lightflame-core"> block
  * in lightflame.html. It has no DOM dependency except the DOMParser instance
@@ -347,7 +382,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 
   function createProfile(format, fileName) {
     const p = {
-      format, // 'folded' | 'svg'
+      format, // 'folded' | 'svg' | 'perf-script'
       fileName: fileName || '',
       countName: 'samples',
       nodes: [],
@@ -450,16 +485,27 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     return ch;
   }
 
+  /**
+   * perf script output: sample headers ("comm pid … : period event:") and
+   * indented frames, or one-line samples when recorded without -g.
+   */
   function looksLikePerfScript(lines) {
     let checked = 0;
-    let hits = 0;
+    let frames = 0;
+    let headers = 0;
+    let indented = 0;
     for (let i = 0; i < lines.length && checked < 200; i++) {
       const l = lines[i];
-      if (!l.trim()) continue;
+      if (!l.trim() || l[0] === '#') continue;
       checked++;
-      if (/^\s+[0-9a-f]{4,}\s+\S/i.test(l)) hits++;
+      if (/^\s+[0-9a-f]{4,}\s+\S/i.test(l)) frames++;
+      if (/^\s/.test(l)) indented++;
+      const t = l.trimStart();
+      if (PS_HEADER_RE.test(t) && /:\s*\d*\s+\S+:(\s|$)/.test(t)) headers++;
     }
-    return checked > 3 && hits / checked > 0.4;
+    if (checked > 3 && frames / checked > 0.4) return true;
+    // Every line is either a sample header or indented (frames, source lines).
+    return headers > 0 && (headers + indented) / checked >= 0.9 && (frames > 0 || headers / checked >= 0.9);
   }
 
   function parseFolded(text, fileName) {
@@ -469,7 +515,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
       throw new ImportError(
         'This looks like raw `perf script` output, not folded stacks.',
         [],
-        'Fold it first: perf script | stackcollapse-perf.pl --kernel > out.folded'
+        'Open it with LightFlame.importText, which reads perf script output directly.'
       );
     }
     const invalid = [];
@@ -575,6 +621,332 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     return p;
   }
   LF.parseFolded = parseFolded;
+
+  /* ------------------------------------------------------------------ *
+   * perf script text
+   *
+   * The call tree is built as `perf script | stackcollapse-perf.pl --kernel`
+   * folds it: the same header and frame patterns, the same filter to the
+   * first event in the file, the same name tidying and [unknown] handling,
+   * so the flame graph matches the folded file. Two deliberate differences:
+   * frames from kernel modules (.ko files) are annotated _[k] too, and
+   * [vdso] / [vsyscall] frames, which run in user mode, are not.
+   *
+   * On top of the tree, the leaf frame of every sample keeps its symbol
+   * offset (func+0x1f): the sampled instruction, where the self time went.
+   * ------------------------------------------------------------------ */
+
+  const PS_HEADER_RE = /^(\S.+?)\s+(\d+)\/*(\d+)*\s+/;
+  const PS_EVENT_RE = /:\s*(\d+)*\s+(\S+):\s*$/;
+  // Recorded without -g: one line per sample, its only frame after the event.
+  const PS_EVENT_FRAME_RE = /:\s*(\d+)*\s+(\S+):\s+(\w+)\s+(.+) \((.*)\)\s*$/;
+  const PS_FRAME_RE = /^\s*(\w+)\s*(.+) \((.*)\)/;
+  const PS_SYMOFF_RE = /\+0x([\da-f]+)$/;
+  // Pseudo-DSOs that run in user mode or carry no kernel code.
+  const USER_PSEUDO_DSOS = new Set(['[unknown]', '[vdso]', '[vdso32]', '[vdsox32]', '[vsyscall]', '[vectors]', '[uprobes]', '[heap]', '[stack]']);
+  const MAX_OFFSET = 0xffffffff; // larger "offsets" are perf artifacts (e.g. +0x800047c022ec)
+
+  /** True for kernel code: [kernel.kallsyms], vmlinux, modules (.ko or old-style [module]). */
+  function isKernelDso(dso) {
+    if (!dso || USER_PSEUDO_DSOS.has(dso) || dso.startsWith('[anon')) return false;
+    return dso[0] === '[' || /vmlinux$/.test(dso) || /\.ko(\.(xz|gz|zst))?$/.test(dso);
+  }
+  LF.isKernelDso = isKernelDso;
+
+  /** Frame names for one perf script frame, as stackcollapse-perf.pl tidies them. */
+  function tidyFrameNames(raw, mod, pname) {
+    const parts = raw.split('->');
+    while (parts.length && parts[parts.length - 1] === '') parts.pop(); // as Perl's split
+    const out = [];
+    for (let i = 0; i < parts.length; i++) {
+      let f = parts[i];
+      if (f === '[unknown]') f = mod !== '[unknown]' ? '[' + mod.replace(/.*\//, '') + ']' : '[unknown]';
+      f = f.replace(/;/g, ':');
+      // Not a Go method such as net/http.(*Client).Do: drop argument lists.
+      if (!/\.\(.*\)\./.test(f)) f = f.replace(/\((?!anonymous namespace\)).*/, '');
+      f = f.replace(/["']/g, '');
+      if (pname.startsWith('java') && f.includes('/')) f = f.replace(/^L/, '');
+      if (i > 0) {
+        if (!f.includes('_[i]')) f += '_[i]';
+      } else if (isKernelDso(mod)) {
+        f += '_[k]';
+      }
+      out.push(f);
+    }
+    return out;
+  }
+
+  function parsePerfScript(text, fileName) {
+    const p = createProfile('perf-script', fileName);
+    const root = p.root;
+    const unrecognized = [];
+    const skippedEvents = new Map();
+    let eventFilter = null;
+    let sawPeriod = false;
+    let samples = 0;
+    let flatSamples = 0;
+    let stackless = 0;
+    let srcLines = 0;
+    let offsetWeight = 0;
+    let noOffsetWeight = 0;
+    let badOffsets = 0;
+
+    // Current sample: inSample from its header to the blank line after it;
+    // pname is null while a sample of another event is being skipped.
+    let inSample = false;
+    let pname = null;
+    let period = 1;
+    let groups = []; // frame names per frame line, leaf first
+    let leaf = null; // {dso, off, pc} of the first frame line
+    let frameLines = 0;
+    let lastWasFrame = false;
+    let lastWasLeaf = false;
+
+    function startSample(comm, ev) {
+      inSample = true;
+      groups = [];
+      leaf = null;
+      frameLines = 0;
+      lastWasFrame = false;
+      pname = null;
+      if (ev) {
+        const event = ev[2];
+        if (eventFilter === null) eventFilter = event;
+        else if (event !== eventFilter) {
+          skippedEvents.set(event, (skippedEvents.get(event) || 0) + 1);
+          return false;
+        }
+        if (ev[1] !== undefined) sawPeriod = true;
+      }
+      period = (ev && Number(ev[1])) || 1;
+      pname = comm.replace(/ /g, '_');
+      return true;
+    }
+
+    /**
+     * The leaf of a sample is its first frame line. When perf had debug info,
+     * that line can be an inlined function ("func+0x1f (inlined)"); its offset
+     * counts from the function it was inlined into, which is the first real
+     * frame at the same address. Without such a frame the offset is unknown.
+     */
+    function addFrame(pc, rawWithOffset, mod) {
+      const first = frameLines === 0;
+      frameLines++;
+      const om = PS_SYMOFF_RE.exec(rawWithOffset);
+      const raw = om ? rawWithOffset.slice(0, om.index) : rawWithOffset;
+      if (raw[0] === '(') {
+        // stackcollapse-perf.pl skips process-name frames.
+        if (first) leaf = { dso: '', sym: '', off: null, pc };
+        return;
+      }
+      const names = tidyFrameNames(raw, mod, pname);
+      groups.push(names);
+      if (first) {
+        leaf = { dso: '', sym: '', off: null, pc, src: null, inlined: mod === 'inlined', pending: mod === 'inlined' };
+        if (!leaf.pending) setLeafFrame(om, raw, names, mod);
+      } else if (leaf && leaf.pending && mod !== 'inlined') {
+        leaf.pending = false;
+        if (pc === leaf.pc) setLeafFrame(om, raw, names, mod);
+      }
+    }
+
+    function setLeafFrame(om, raw, names, mod) {
+      leaf.dso = mod;
+      leaf.sym = names.length === 1 ? splitAnnotation(names[0]).base : '';
+      if (om && names.length === 1 && raw !== '[unknown]') {
+        const off = parseInt(om[1], 16);
+        if (off <= MAX_OFFSET) leaf.off = off;
+        else badOffsets++;
+      }
+    }
+
+    function recordLeaf(node, w) {
+      const dso = leaf ? leaf.dso : '';
+      const sym = leaf ? leaf.sym : '';
+      if (!node.hot) node.hot = new Map();
+      const key = dso + '\u0000' + sym;
+      let e = node.hot.get(key);
+      if (!e) {
+        // sym: the function the offsets count from (it differs from the
+        // frame's own name when the sample ran in inlined code).
+        e = { dso, sym, w: new Map(), none: 0, starts: null, src: null, inlined: false };
+        node.hot.set(key, e);
+      }
+      if (leaf && leaf.inlined && leaf.off !== null) e.inlined = true;
+      if (leaf && leaf.off !== null) {
+        e.w.set(leaf.off, (e.w.get(leaf.off) || 0) + w);
+        offsetWeight += w;
+        // Start address of the function in this recording: tells two
+        // kernel functions that share a name apart.
+        if (isKernelDso(dso) && /^[0-9a-f]+$/i.test(leaf.pc) && typeof BigInt === 'function') {
+          if (!e.starts) e.starts = new Set();
+          e.starts.add((BigInt('0x' + leaf.pc) - BigInt(leaf.off)).toString(16));
+        }
+        if (leaf.src) {
+          if (!e.src) e.src = new Map();
+          if (!e.src.has(leaf.off)) e.src.set(leaf.off, leaf.src);
+        }
+      } else {
+        e.none += w;
+        noOffsetWeight += w;
+      }
+    }
+
+    function endSample() {
+      if (!inSample) return;
+      inSample = false;
+      lastWasFrame = false;
+      if (pname === null) return;
+      const w = period;
+      let node = root;
+      for (const part of pname.split(';')) {
+        if (!part) continue;
+        node = findOrAddChild(p, node, part);
+        node.total += w;
+      }
+      for (let g = groups.length - 1; g >= 0; g--) {
+        const names = groups[g];
+        for (let i = 0; i < names.length; i++) {
+          node = findOrAddChild(p, node, names[i]);
+          node.total += w;
+        }
+      }
+      if (!groups.length) stackless++;
+      node.self += w;
+      root.total += w;
+      samples++;
+      recordLeaf(node, w);
+      pname = null;
+    }
+
+    const n = text.length;
+    let pos = 0;
+    let lineNo = 0;
+    while (pos <= n) {
+      let end = text.indexOf('\n', pos);
+      if (end === -1) end = n;
+      let line = text.slice(pos, end);
+      pos = end + 1;
+      lineNo++;
+      if (line.endsWith('\r')) line = line.slice(0, -1);
+      if (line.trim() === '') {
+        endSample();
+        if (end === n) break;
+        continue;
+      }
+      if (line[0] === '#') continue;
+      const indented = line[0] === ' ' || line[0] === '\t';
+      if (!indented || !inSample) {
+        const t = indented ? line.trimStart() : line;
+        const h = PS_HEADER_RE.exec(t);
+        if (h) {
+          const ev = PS_EVENT_RE.exec(t);
+          if (ev) {
+            endSample();
+            startSample(h[1], ev);
+            continue;
+          }
+          const ef = PS_EVENT_FRAME_RE.exec(t);
+          if (ef) {
+            // One-line sample (no call chain): its frame follows the event.
+            endSample();
+            if (startSample(h[1], ef)) {
+              addFrame(ef[3], ef[4], ef[5]);
+              flatSamples++;
+            }
+            endSample();
+            continue;
+          }
+          if (!indented) {
+            // A header without "period event:" counts as one sample (weight 1).
+            endSample();
+            startSample(h[1], null);
+            continue;
+          }
+        }
+        if (!inSample) {
+          if (unrecognized.length < 1000) unrecognized.push({ line: lineNo, text: line });
+          else unrecognized.length++;
+          continue;
+        }
+      }
+      if (pname === null) continue; // a sample of another event
+      const f = PS_FRAME_RE.exec(line);
+      if (f) {
+        lastWasLeaf = frameLines === 0;
+        addFrame(f[1], f[2], f[3]);
+        lastWasFrame = true;
+        continue;
+      }
+      if (lastWasFrame && indented) {
+        // perf script -F +srcline: "  file.c:123" under each frame.
+        srcLines++;
+        if (lastWasLeaf && leaf && leaf.off !== null) {
+          const s = line.trim();
+          if (/^.+:[1-9]\d*$/.test(s)) leaf.src = s;
+        }
+        lastWasFrame = false;
+        continue;
+      }
+      if (unrecognized.length < 1000) unrecognized.push({ line: lineNo, text: line });
+      else unrecognized.length++;
+      lastWasFrame = false;
+    }
+    endSample();
+    for (const nd of p.nodes) nd._m = undefined;
+
+    const details = unrecognized.slice(0, 50).filter(Boolean).map((e) => 'line ' + e.line + ': ' + truncate(e.text, 120));
+    if (unrecognized.length > 50) details.push('… and ' + (unrecognized.length - 50) + ' more');
+    if (samples === 0) {
+      if (skippedEvents.size) throw new ImportError('No samples could be read from this perf script output.');
+      throw new ImportError(
+        'No perf script samples found.',
+        details,
+        'Expected "comm pid … : period event:" sample headers, each followed by indented "address symbol+0x… (dso)" frames.'
+      );
+    }
+    p.countName = sawPeriod && eventFilter ? eventFilter : 'samples';
+    p.stats.samples = samples;
+    p.stats.event = eventFilter;
+    p.stats.offsetWeight = offsetWeight;
+    p.stats.noOffsetWeight = noOffsetWeight;
+    p.stats.srcLines = srcLines;
+    p.stats.lines = lineNo;
+    if (skippedEvents.size) {
+      let skipped = 0;
+      for (const c of skippedEvents.values()) skipped += c;
+      warn(
+        p,
+        'warning',
+        'Only ' + eventFilter + ' samples are shown, the first event in the file; ' + formatInt(skipped) + ' sample(s) of other events were skipped, as stackcollapse-perf.pl does.',
+        Array.from(skippedEvents, ([e, c]) => e + ': ' + formatInt(c) + ' sample(s)')
+      );
+    }
+    if (unrecognized.length) {
+      warn(p, 'warning', formatInt(unrecognized.length) + ' line(s) were not recognized as perf script samples or frames and were ignored.', details);
+    }
+    if (flatSamples) {
+      warn(p, 'info', formatInt(flatSamples) + ' sample(s) have no call chain (recorded without -g); each sits directly under its process name.');
+    }
+    if (stackless) {
+      warn(p, 'info', formatInt(stackless) + ' sample(s) had no frames and count as self time of their process name.');
+    }
+    if (offsetWeight === 0) {
+      warn(p, 'warning', 'No symbol offsets (+0x…) were found, so self time cannot be broken down by offset.', ['Re-run perf script with -F +symoff, or with its default fields.']);
+    }
+    if (badOffsets) {
+      warn(p, 'info', formatInt(badOffsets) + ' sample(s) had an implausible symbol offset (over 4 GiB) and count as "no offset".');
+    }
+    if (srcLines) {
+      warn(p, 'info', 'Source lines from perf script -F +srcline were found; Self by offset shows the line perf reported for each sampled offset.');
+    }
+    finalizeProfile(p);
+    if (p.hasKernelAnnotations) {
+      warn(p, 'info', 'Kernel frames, including kernel modules, are annotated _[k] and used as execution-domain evidence.');
+    }
+    return p;
+  }
+  LF.parsePerfScript = parsePerfScript;
 
   /* ------------------------------------------------------------------ *
    * FlameGraph SVG (flamegraph.pl) reconstruction
@@ -968,21 +1340,21 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   /** Import raw bytes: checks binary signatures before decoding as UTF-8. */
   function importBytes(fileName, bytes, env) {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    if (u8.length === 0) throw new ImportError('The file is empty (0 bytes).', [], 'Choose a FlameGraph .svg or a .folded file.');
+    if (u8.length === 0) throw new ImportError('The file is empty (0 bytes).', [], 'Choose a FlameGraph .svg, a .folded file or perf script output.');
     const head = String.fromCharCode.apply(null, Array.from(u8.subarray(0, 8)));
     if (head === 'PERFILE2' || head.startsWith('PERFFILE')) {
       throw new ImportError(
-        'This is a binary perf.data file, which this release does not decode.',
+        'This is a binary perf.data file, which LightFlame does not decode.',
         [],
-        'Convert it: perf script -i perf.data | stackcollapse-perf.pl --kernel > out.folded'
+        'Convert it to text and open that: perf script -i perf.data > out.perf'
       );
     }
     if (u8[0] === 0x1f && u8[1] === 0x8b) {
-      throw new ImportError('This file is gzip-compressed.', [], 'Decompress it first (gunzip) and open the .svg or .folded file.');
+      throw new ImportError('This file is gzip-compressed.', [], 'Decompress it first (gunzip) and open the .svg, .folded or perf script file.');
     }
     const sample = u8.subarray(0, Math.min(u8.length, 8192));
     if (sample.indexOf(0) !== -1) {
-      throw new ImportError('This looks like a binary file, not an SVG or folded text file.');
+      throw new ImportError('This looks like a binary file, not an SVG, folded or perf script text file.');
     }
     const text = new TextDecoder('utf-8').decode(u8);
     return importText(fileName, text, env);
@@ -990,7 +1362,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 
   function importText(fileName, text, env) {
     env = env || {};
-    if (text.length === 0) throw new ImportError('The file is empty (0 bytes).', [], 'Choose a FlameGraph .svg or a .folded file.');
+    if (text.length === 0) throw new ImportError('The file is empty (0 bytes).', [], 'Choose a FlameGraph .svg, a .folded file or perf script output.');
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     if (text.trim() === '') throw new ImportError('The file contains only whitespace.');
     const ext = extensionOf(fileName);
@@ -1006,9 +1378,10 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
       throw new ImportError(
         'JSON profiles are not supported.',
         [],
-        'Use a FlameGraph SVG or folded stacks (perf script | stackcollapse-perf.pl).'
+        'Use a FlameGraph SVG, folded stacks or perf script output.'
       );
     }
+    if (looksLikePerfScript(text.slice(0, 65536).split('\n'))) return parsePerfScript(text, fileName);
     return parseFolded(text, fileName);
   }
   LF.importBytes = importBytes;
@@ -1599,7 +1972,249 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     if (!IDENT_RE.test(s)) return null;
     return 'https://elixir.bootlin.com/linux/' + encodeURIComponent(v) + '/ident/' + encodeURIComponent(s);
   }
-  LF.bootlin = { validVersion, normalizeSymbol, lookupFor, lookupForName, url: bootlinUrl, VERSION_RE, IDENT_RE };
+  /** Kernel-tree-relative source path (net/core/dev.c) or null; absolute paths are not guessed. */
+  function kernelSourcePath(file) {
+    const f = String(file || '').trim().replace(/^(\.\/)+/, '');
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.+\-/]*$/.test(f)) return null;
+    if (f.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) return null;
+    return f;
+  }
+
+  function bootlinSourceUrl(version, file, line) {
+    const v = String(version || '').trim();
+    const f = kernelSourcePath(file);
+    if (!VERSION_RE.test(v) || !f) return null;
+    const ln = Number(line);
+    return 'https://elixir.bootlin.com/linux/' + encodeURIComponent(v) + '/source/' + f.split('/').map(encodeURIComponent).join('/') + (Number.isInteger(ln) && ln > 0 ? '#L' + ln : '');
+  }
+  LF.bootlin = { validVersion, normalizeSymbol, lookupFor, lookupForName, url: bootlinUrl, sourceUrl: bootlinSourceUrl, kernelSourcePath, VERSION_RE, IDENT_RE };
+
+  /* ------------------------------------------------------------------ *
+   * Self by offset (perf script input)
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Self weight of the given occurrences broken down by symbol offset, one
+   * group per DSO (a name can exist in several binaries). Offsets are sorted
+   * by weight, heaviest first.
+   */
+  function hotspots(p, nodes) {
+    const groups = new Map();
+    let self = 0;
+    let withHot = 0;
+    for (const n of nodes) {
+      self += n.self;
+      if (!n.hot) continue;
+      withHot++;
+      for (const [key, e] of n.hot) {
+        let g = groups.get(key);
+        if (!g) {
+          g = { key, dso: e.dso, sym: e.sym, kernel: isKernelDso(e.dso), inlined: false, total: 0, none: 0, w: new Map(), starts: new Set(), src: new Map(), paths: 0 };
+          groups.set(key, g);
+        }
+        if (e.inlined) g.inlined = true;
+        g.paths++;
+        g.none += e.none;
+        g.total += e.none;
+        for (const [off, w] of e.w) {
+          g.w.set(off, (g.w.get(off) || 0) + w);
+          g.total += w;
+        }
+        if (e.starts) for (const s of e.starts) g.starts.add(s);
+        if (e.src) for (const [off, s] of e.src) if (!g.src.has(off)) g.src.set(off, s);
+      }
+    }
+    const list = [];
+    for (const g of groups.values()) {
+      const offsets = Array.from(g.w, ([off, w]) => ({ off, w })).sort((a, b) => b.w - a.w || a.off - b.off);
+      let maxOff = -1;
+      for (const o of offsets) if (o.off > maxOff) maxOff = o.off;
+      list.push({
+        key: g.key,
+        dso: g.dso,
+        // The function the offsets count from; for samples in inlined code,
+        // the function it was inlined into.
+        sym: g.sym,
+        inlined: g.inlined,
+        kernel: g.kernel,
+        total: g.total,
+        none: g.none,
+        withOffsets: g.total - g.none,
+        offsets,
+        maxOff,
+        paths: g.paths,
+        src: g.src,
+        // In one boot a kernel function has one start address; several mean
+        // different functions share the name (static functions, for example).
+        functions: g.kernel ? g.starts.size : 0,
+      });
+    }
+    list.sort((a, b) => b.total - a.total || (a.key < b.key ? -1 : 1));
+    return { self, occurrences: nodes.length, withData: withHot, groups: list };
+  }
+  LF.hotspots = hotspots;
+  LF.functionHotspots = (p, name) => hotspots(p, p.symbolIndex.get(name) || []);
+
+  /** The symbol as perf printed it (annotation removed, compiler suffix kept). */
+  function perfSymbol(name) {
+    return splitAnnotation(String(name || '')).base;
+  }
+
+  /** The object file faddr2line needs for a DSO, and what to say about it. */
+  function objectFileFor(dso) {
+    const d = String(dso || '');
+    if (!d || d === '[unknown]') return null;
+    if (d.startsWith('[kernel.') || d.startsWith('[guest.kernel.')) {
+      return { obj: 'vmlinux', kernel: true, note: 'vmlinux of the exact kernel build that was profiled, with debug info.' };
+    }
+    if (/vmlinux$/.test(d)) return { obj: d, kernel: true, note: 'The vmlinux perf used; it must match the profiled kernel.' };
+    const ko = /\.ko(\.(xz|gz|zst))?$/.exec(d);
+    if (ko) {
+      let rel = d.slice(0, ko.index) + '.ko';
+      const m = /^\/lib\/modules\/[^/]+\/(?:kernel|updates|extra)\/(.+)$/.exec(rel);
+      rel = m ? m[1] : rel.replace(/.*\//, '');
+      return { obj: rel, kernel: true, note: 'The unstripped module from your build tree (the installed copy is usually stripped).' };
+    }
+    if (USER_PSEUDO_DSOS.has(d) || d.startsWith('[anon')) return null;
+    if (/^\[[^\]]+\]$/.test(d)) return { obj: d.slice(1, -1) + '.ko', kernel: true, note: 'Old-style module name: use the matching .ko from your build tree.' };
+    return { obj: d, kernel: false, note: 'The binary needs its symbol table and debug info; faddr2line from any recent kernel tree works on user-space binaries.' };
+  }
+
+  function shellQuote(s) {
+    return /^[A-Za-z0-9_.+/:=@%,-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'";
+  }
+
+  /** A faddr2line command for the sampled offsets of one function group. */
+  function faddr2lineCommand(name, group, max) {
+    const of = objectFileFor(group.dso);
+    if (!of) return null;
+    const sym = group.sym || perfSymbol(name); // the containing function for inlined code
+    const list = group.offsets.slice(0, max || 200);
+    let covered = 0;
+    for (const o of list) covered += o.w;
+    const args = list.map((o) => shellQuote(sym + '+0x' + o.off.toString(16)));
+    return {
+      command: './scripts/faddr2line ' + shellQuote(of.obj) + ' ' + args.join(' '),
+      obj: of.obj,
+      kernel: of.kernel,
+      note: of.note,
+      symbol: sym,
+      count: list.length,
+      omitted: group.offsets.length - list.length,
+      covered,
+    };
+  }
+
+  /**
+   * Parse the output of the kernel's scripts/faddr2line:
+   *   func+0x1f/0x90:
+   *   inner at include/linux/refcount.h:394
+   *   (inlined by) func at net/core/devmem.c:354
+   */
+  function parseFaddr2line(text) {
+    const entries = [];
+    const messages = [];
+    let cur = null;
+    let ignored = 0;
+    for (let line of String(text || '').split('\n')) {
+      line = line.replace(/\r$/, '').trim();
+      if (!line) continue;
+      let m = /^(\S+?)\+(0x[0-9a-f]+|\d+)\/(0x[0-9a-f]+|\d+):$/i.exec(line);
+      if (m) {
+        cur = { sym: m[1], off: Number(m[2]), size: Number(m[3]), chain: [] };
+        entries.push(cur);
+        continue;
+      }
+      m = /^(\(inlined by\)\s+)?(.*?) at (.*):(\d+|\?)(?: \(discriminator (\d+)\))?$/.exec(line);
+      if (m && cur) {
+        cur.chain.push({ fn: m[2], file: m[3], line: m[4] === '?' ? 0 : Number(m[4]), inlinedBy: !!m[1] });
+        continue;
+      }
+      if (/^(skipping|no match|bad |ERROR|WARNING|usage:)/i.test(line)) {
+        messages.push(line);
+        cur = null;
+        continue;
+      }
+      ignored++; // --list source context and anything else
+    }
+    return { entries: entries.filter((e) => e.chain.length), messages, ignored };
+  }
+
+  /**
+   * Attach faddr2line results to a function's offsets and sum self weight by
+   * source line of the function itself (the outermost frame of each chain).
+   */
+  function resolveLines(group, name, parsed) {
+    const sym = group.sym || perfSymbol(name); // the containing function for inlined code
+    const mine = parsed.entries.filter((e) => e.sym === sym);
+    const others = Array.from(new Set(parsed.entries.filter((e) => e.sym !== sym).map((e) => e.sym)));
+    const byOff = new Map();
+    let duplicates = 0;
+    for (const e of mine) {
+      if (byOff.has(e.off)) duplicates++;
+      else byOff.set(e.off, e);
+    }
+    const size = mine.length ? mine[0].size : null;
+    const sizes = new Set(mine.map((e) => e.size));
+    const lines = new Map();
+    const rows = [];
+    let resolved = 0;
+    let unresolved = 0;
+    const beyond = [];
+    for (const o of group.offsets) {
+      const e = byOff.get(o.off) || null;
+      rows.push({ off: o.off, w: o.w, chain: e ? e.chain : null });
+      if (size !== null && o.off >= size) beyond.push(o.off);
+      if (!e) {
+        unresolved += o.w;
+        continue;
+      }
+      resolved += o.w;
+      const own = e.chain[e.chain.length - 1];
+      const key = own.file + ':' + own.line;
+      let L = lines.get(key);
+      if (!L) {
+        L = { file: own.file, line: own.line, fn: own.fn, w: 0, offsets: [], via: new Set() };
+        lines.set(key, L);
+      }
+      L.w += o.w;
+      L.offsets.push(o.off);
+      if (e.chain.length > 1) L.via.add(e.chain[0].fn);
+    }
+    return {
+      symbol: sym,
+      size,
+      sizeConflict: sizes.size > 1,
+      rows,
+      byOffset: byOff,
+      lines: Array.from(lines.values()).sort((a, b) => b.w - a.w || a.line - b.line),
+      resolved,
+      unresolved,
+      beyond,
+      duplicates,
+      otherSymbols: others,
+      messages: parsed.messages,
+    };
+  }
+
+  /** Sum self weight by the source line perf script -F +srcline reported (innermost). */
+  function srclineSummary(group) {
+    const lines = new Map();
+    let resolved = 0;
+    for (const o of group.offsets) {
+      const s = group.src.get(o.off);
+      if (!s) continue;
+      const m = /^(.*):(\d+)$/.exec(s);
+      const L = lines.get(s) || { file: m ? m[1] : s, line: m ? Number(m[2]) : 0, w: 0, offsets: [] };
+      L.w += o.w;
+      L.offsets.push(o.off);
+      lines.set(s, L);
+      resolved += o.w;
+    }
+    return { lines: Array.from(lines.values()).sort((a, b) => b.w - a.w || a.line - b.line), resolved };
+  }
+
+  LF.offsets = { perfSymbol, objectFileFor, faddr2lineCommand, parseFaddr2line, resolveLines, srclineSummary, shellQuote };
 
   /* ------------------------------------------------------------------ *
    * Example profile (the deterministic fixture from the requirements)
@@ -1931,6 +2546,8 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     flame: { zoom: null, selected: null },
     search: { query: '', exact: false, result: null, shown: 200, activeId: -1, symbolSet: null },
     sandwich: null, // {symbol, agg, selected}
+    // Self by offset: scope, chosen group (binary and containing function), offset, pasted faddr2line output.
+    hot: { scope: 'function', name: null, group: null, selOff: null, showAll: false, lines: new Map() },
     history: [],
     bootlinVersion: 'latest',
     error: null,
@@ -2402,6 +3019,298 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     return h('div', { class: 'ctx-breakdown' }, segs.length > 1 ? h('div', { class: 'mixed-flag' }, h('span', { class: 'swatch mixed' }), 'Mixed contexts — weight by context:') : null, bar, list);
   }
 
+  /* ------------------------------------------------------------------ *
+   * Self by offset: where in a function its self time was sampled
+   * ------------------------------------------------------------------ */
+
+  const hex = (n) => '+0x' + n.toString(16);
+
+  /** Long paths keep their last three parts; the full path stays in the title. */
+  function shortFile(file) {
+    const parts = String(file).split('/').filter(Boolean);
+    return parts.length > 3 ? '…/' + parts.slice(-3).join('/') : String(file);
+  }
+
+  /** "file:line" as a Bootlin source link for kernel code, plain text otherwise. */
+  function sourceRef(file, line, kernel) {
+    const text = shortFile(file) + (line ? ':' + line : '');
+    const title = file + (line ? ':' + line : '');
+    const url = kernel ? LF.bootlin.sourceUrl(state.bootlinVersion, file, line) : null;
+    if (!url) return h('span', { class: 'mono', title, text });
+    return h('a', { class: 'mono hs-src-link', href: url, target: '_blank', rel: 'noopener noreferrer', title: title + ' in Bootlin (upstream Linux ' + state.bootlinVersion + ')', 'data-file': file, 'data-line': String(line), text });
+  }
+
+  function lineKey(name, dso) {
+    return name + '\u0000' + dso;
+  }
+
+  function selectOffset(off) {
+    state.hot.selOff = state.hot.selOff === off ? null : off;
+    for (const el of document.querySelectorAll('#hot-block [data-off]')) {
+      el.classList.toggle('sel', Number(el.getAttribute('data-off')) === state.hot.selOff);
+    }
+    const row = document.querySelector('#hot-block tr.sel');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function copyText(text, btn, area) {
+    // Copy the selected command synchronously (works from file:// too, and the
+    // selection shows what was copied); the async clipboard API is the fallback.
+    let ok = false;
+    try {
+      area.focus();
+      area.select();
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch (e) {
+        ok = false;
+      }
+    }
+    btn.textContent = ok ? 'Copied' : 'Select and copy it';
+    setTimeout(() => {
+      btn.textContent = 'Copy command';
+    }, 1500);
+  }
+
+  /** Spike plot across the function's bytes: one bar per sampled offset, height = self weight. */
+  function offsetPlot(name, g, size, res) {
+    // The function's size, when faddr2line gave one that fits every sampled offset.
+    const useSize = !!size && size > g.maxOff;
+    const span = useSize ? size : g.maxOff + 1;
+    const maxW = g.offsets.length ? g.offsets[0].w : 1;
+    const track = h('div', { class: 'hs-track', id: 'hot-plot' });
+    const p = state.profile;
+    for (const o of g.offsets) {
+      const bar = h('div', {
+        class: 'hs-bar' + (o.off === state.hot.selOff ? ' sel' : ''),
+        'data-off': o.off,
+        style: 'left:' + ((100 * o.off) / span).toFixed(3) + '%;height:' + Math.max(8, (100 * o.w) / maxW).toFixed(1) + '%',
+      });
+      bar.addEventListener('mousemove', (e) => {
+        const chain = res && res.byOffset.get(o.off);
+        const own = chain ? chain.chain[chain.chain.length - 1] : null;
+        const src = !own && g.src.get(o.off);
+        showTooltip(e, [
+          h('div', { class: 'tip-name', text: (g.sym || LF.offsets.perfSymbol(name)) + hex(o.off) }),
+          h('div', { text: fmt(o.w) + ' ' + p.countName + ' · ' + pctOf(o.w, g.total) + ' of its self · ' + pctOf(o.w, p.total) + ' of profile' }),
+          own ? h('div', { class: 'muted', text: own.file + ':' + own.line + (chain.chain.length > 1 ? ' (via ' + chain.chain[0].fn + ' ' + chain.chain[0].file + ':' + chain.chain[0].line + ')' : '') }) : null,
+          src ? h('div', { class: 'muted', text: src + ' (perf srcline)' }) : null,
+        ]);
+      });
+      bar.addEventListener('mouseleave', hideTooltip);
+      bar.addEventListener('click', () => selectOffset(o.off));
+      track.append(bar);
+    }
+    const right = useSize ? hex(size) + ' (end)' : hex(g.maxOff) + ' (largest sampled)';
+    return h(
+      'div',
+      { class: 'hs-plot', role: 'img', 'aria-label': 'Self weight by offset in ' + name + ', ' + g.offsets.length + ' offsets; the table below lists them' },
+      track,
+      h('div', { class: 'hs-axis' }, h('span', { text: '+0x0' }), h('span', { text: right }))
+    );
+  }
+
+  function meter(w, total) {
+    const pct = total > 0 ? (100 * w) / total : 0;
+    return [h('span', { class: 'hs-meter' }, h('span', { style: 'width:' + Math.min(100, pct).toFixed(1) + '%' })), h('span', { class: 'mono', text: LF.formatPct(pct) })];
+  }
+
+  /** Source lines summed by the function's own line (faddr2line) or the innermost line (perf srcline). */
+  function linesTable(name, g, res, srcSum) {
+    if (res && !res.resolved) res = null; // nothing matched: fall back to perf srcline, if any
+    const rows = res ? res.lines : srcSum.lines;
+    if (!rows.length) return null;
+    const tbody = h('tbody');
+    for (const L of rows) {
+      const tr = h('tr', { title: 'Offsets ' + L.offsets.map(hex).join(', '), onclick: () => selectOffset(L.offsets[0]) });
+      const via = L.via && L.via.size ? h('div', { class: 'hs-via', text: 'via ' + Array.from(L.via).join(', ') }) : null;
+      add(tr, h('td', null, sourceRef(L.file, L.line, g.kernel), via), h('td', { class: 'c-w' }, meter(L.w, g.total)), h('td', { class: 'c-off mono small', text: String(L.offsets.length) }));
+      tbody.append(tr);
+    }
+    const unresolved = res ? res.unresolved : g.withOffsets - srcSum.resolved;
+    if (unresolved > 0) {
+      tbody.append(h('tr', null, h('td', { class: 'muted', text: res ? 'Offsets not in the pasted output' : 'Offsets without a source line' }), h('td', { class: 'c-w' }, meter(unresolved, g.total)), h('td', { class: 'c-off' })));
+    }
+    return h(
+      'div',
+      { id: 'hot-lines' },
+      h('div', { class: 'hs-sub', text: res ? 'Hot lines in ' + res.symbol : 'Hot source lines (innermost, from perf srcline)' }),
+      h('table', { class: 'hs-table' }, h('thead', null, h('tr', null, h('th', { text: 'Line' }), h('th', { class: 'c-w', text: 'Self' }), h('th', { class: 'c-off', text: 'Offsets' }))), tbody)
+    );
+  }
+
+  function offsetsTable(name, g, res) {
+    const tbody = h('tbody');
+    const limit = state.hot.showAll ? g.offsets.length : 12;
+    for (const o of g.offsets.slice(0, limit)) {
+      const chain = res && res.byOffset.get(o.off);
+      let cell;
+      if (chain) {
+        const own = chain.chain[chain.chain.length - 1];
+        const inner = chain.chain[0];
+        const full = chain.chain.map((c) => c.fn + ' ' + c.file + ':' + c.line).join(' ← ');
+        cell = h('td', { title: full }, sourceRef(own.file, own.line, g.kernel), chain.chain.length > 1 ? h('div', { class: 'hs-via' }, 'via ' + inner.fn + ' ', sourceRef(inner.file, inner.line, g.kernel)) : null);
+      } else if (g.src.get(o.off)) {
+        const s = g.src.get(o.off);
+        const m = /^(.*):(\d+)$/.exec(s);
+        cell = h('td', { title: s + ' (perf srcline: innermost line)' }, m ? sourceRef(m[1], Number(m[2]), g.kernel) : h('span', { class: 'mono', text: s }));
+      } else {
+        cell = h('td', { class: 'muted', text: '—' });
+      }
+      const tr = h('tr', { class: o.off === state.hot.selOff ? 'sel' : null, 'data-off': o.off, onclick: () => selectOffset(o.off) });
+      add(tr, h('td', { class: 'c-off mono', text: hex(o.off) }), h('td', { class: 'c-w' }, meter(o.w, g.total)), cell);
+      tbody.append(tr);
+    }
+    const more =
+      g.offsets.length > 12
+        ? h('div', { class: 'hs-row' }, h('button', { type: 'button', class: 'btn small', id: 'hot-show-all', onclick: () => { state.hot.showAll = !state.hot.showAll; renderDetails(); } }, state.hot.showAll ? 'Show the top 12' : 'Show all ' + g.offsets.length + ' offsets'))
+        : null;
+    return h(
+      'div',
+      null,
+      h('div', { class: 'hs-sub', text: 'By offset' }),
+      h('table', { class: 'hs-table', id: 'hot-table' }, h('thead', null, h('tr', null, h('th', { class: 'c-off', text: 'Offset' }), h('th', { class: 'c-w', text: 'Self' }), h('th', { text: 'Source line' }))), tbody),
+      more
+    );
+  }
+
+  /** What to say about pasted faddr2line output: [level, text], level 'warn' or 'muted'. */
+  function lineMessages(res) {
+    const msgs = [];
+    if (!res) return msgs;
+    const sym = res.symbol;
+    if (!res.resolved && !res.otherSymbols.length) msgs.push(['warn', 'No faddr2line results were found in the pasted text.']);
+    if (!res.resolved && res.otherSymbols.length) msgs.push(['warn', 'The pasted output is for ' + res.otherSymbols.slice(0, 3).join(', ') + ', not ' + sym + '.']);
+    if (res.beyond.length) {
+      msgs.push(['warn', res.beyond.length + ' sampled offset(s) lie beyond the end of ' + sym + ' (' + hex(res.size) + ') in the pasted output, so that object file is not the build that was profiled and its lines are wrong.']);
+    }
+    if (res.duplicates || res.sizeConflict) msgs.push(['warn', 'Several functions are named ' + sym + ' in that object file; faddr2line listed each, and the first one is shown.']);
+    if (res.resolved && res.unresolved) msgs.push(['muted', pctOf(res.unresolved, res.resolved + res.unresolved) + ' of the sampled weight is at offsets missing from the pasted output.']);
+    for (const m of res.messages.slice(0, 5)) msgs.push(['muted', 'faddr2line: ' + m]);
+    if (res.resolved && !res.beyond.length) msgs.push(['muted', 'Lines come from your object file. They are right only if it is the exact build that was profiled.']);
+    return msgs;
+  }
+
+  /** The faddr2line command for this function and the place to paste its output. */
+  function faddr2lineBlock(name, g, res) {
+    const cmd = LF.offsets.faddr2lineCommand(name, g);
+    if (!cmd) return h('p', { class: 'note muted', text: 'Offsets in unknown code cannot be mapped to source lines.' });
+    const key = lineKey(name, g.key);
+    const stored = state.hot.lines.get(key);
+    const area = h('textarea', { class: 'hs-cmd', id: 'hot-cmd', rows: 3, readonly: true, spellcheck: 'false', 'aria-label': 'faddr2line command' });
+    area.value = cmd.command;
+    const copyBtn = h('button', { type: 'button', class: 'btn small', id: 'hot-copy' }, 'Copy command');
+    copyBtn.addEventListener('click', () => copyText(cmd.command, copyBtn, area));
+    const paste = h('textarea', { class: 'hs-paste', id: 'hot-paste', rows: 4, spellcheck: 'false', placeholder: 'Paste the faddr2line output here', 'aria-label': 'faddr2line output' });
+    paste.value = stored ? stored.text : '';
+    const apply = () => {
+      const text = paste.value;
+      // Keep the parsed output; it is resolved against whichever scope is shown.
+      if (!text.trim()) state.hot.lines.delete(key);
+      else state.hot.lines.set(key, { text, parsed: LF.offsets.parseFaddr2line(text) });
+      renderDetails();
+    };
+    const applied = !!(res && res.resolved);
+    return h(
+      'details',
+      { class: 'hs-src', id: 'hot-src', open: !applied },
+      h('summary', { text: applied ? 'Source lines (faddr2line) · applied' : 'Source lines (faddr2line)' }),
+      h('div', { class: 'note', text: (cmd.kernel ? 'Run in the top directory of your kernel build tree' : 'Run with scripts/faddr2line from a Linux source tree') + ', then paste the output below. Nothing leaves this page.' }),
+      area,
+      h('div', { class: 'hs-row' }, copyBtn, h('span', { class: 'muted small', text: cmd.count + ' offset(s), ' + pctOf(cmd.covered, g.total) + ' of its self' + (cmd.omitted ? '; ' + cmd.omitted + ' lighter offsets left out' : '') })),
+      h('div', { class: 'note muted', text: cmd.obj + ': ' + cmd.note }),
+      paste,
+      h('div', { class: 'hs-row' }, h('button', { type: 'button', class: 'btn small primary', id: 'hot-apply', onclick: apply }, 'Show lines'), stored ? h('button', { type: 'button', class: 'btn small', id: 'hot-clear', onclick: () => { state.hot.lines.delete(key); renderDetails(); } }, 'Clear') : null),
+      lineMessages(res).filter(([lvl]) => lvl !== 'warn').map(([, t]) => h('div', { class: 'hs-msg muted', text: t }))
+    );
+  }
+
+  /**
+   * Self by offset for a function: every occurrence of the stored name, or
+   * only `node` when the scope is "This path".
+   */
+  function hotspotBlock(name, node) {
+    const p = state.profile;
+    if (!p || !name) return null;
+    if (p.format !== 'perf-script') {
+      if (!node || node.self <= 0) return null;
+      return h(
+        'div',
+        { class: 'hot', id: 'hot-block' },
+        h('div', { class: 'hot-head' }, h('strong', { text: 'Self by offset' })),
+        h('div', { class: 'note muted', text: 'Open perf script output (perf script > out.perf) instead of folded stacks or an SVG to see at which instructions of this function its self time was spent.' })
+      );
+    }
+    if (state.hot.name !== name) {
+      state.hot.name = name;
+      state.hot.selOff = null;
+      state.hot.showAll = false;
+      state.hot.group = null;
+    }
+    const all = p.symbolIndex.get(name) || [];
+    const canScope = !!node && all.length > 1;
+    const scope = canScope && state.hot.scope === 'path' ? 'path' : 'function';
+    const hs = LF.hotspots(p, scope === 'path' ? [node] : all);
+    const head = h(
+      'div',
+      { class: 'hot-head' },
+      h('strong', { text: 'Self by offset' }),
+      canScope
+        ? h(
+            'div',
+            { class: 'seg small', role: 'group', 'aria-label': 'Scope' },
+            h('button', { type: 'button', id: 'hot-scope-function', 'aria-pressed': String(scope === 'function'), onclick: () => { state.hot.scope = 'function'; renderDetails(); } }, 'Whole function'),
+            h('button', { type: 'button', id: 'hot-scope-path', 'aria-pressed': String(scope === 'path'), onclick: () => { state.hot.scope = 'path'; renderDetails(); } }, 'This path')
+          )
+        : null
+    );
+    const where = scope === 'path' ? 'on this path' : all.length > 1 ? 'over all ' + all.length + ' paths' : 'on its only path';
+    if (hs.self <= 0) {
+      return h('div', { class: 'hot', id: 'hot-block' }, head, h('div', { class: 'note muted', id: 'hot-summary', text: 'No samples end in ' + name + ' ' + where + ', so it has no self time to break down.' }));
+    }
+    const groups = hs.groups;
+    const own = LF.offsets.perfSymbol(name);
+    const groupLabel = (x) => (x.dso ? x.dso.replace(/.*\//, '') : '(unknown binary)') + (x.sym && x.sym !== own ? ' · in ' + x.sym : '');
+    const g = groups.find((x) => x.key === state.hot.group) || groups[0];
+    const pick = groups.length > 1
+      ? h('div', { class: 'hs-groups', role: 'group', 'aria-label': 'Binary and function' }, groups.map((x) => h('button', { type: 'button', 'aria-pressed': String(x === g), title: (x.dso || '(unknown binary)') + (x.sym ? ' · ' + x.sym : ''), onclick: () => { state.hot.group = x.key; renderDetails(); } }, groupLabel(x) + ' · ' + pctOf(x.total, hs.self))))
+      : null;
+    const stored = state.hot.lines.get(lineKey(name, g.key));
+    const res = stored ? LF.offsets.resolveLines(g, name, stored.parsed) : null;
+    const srcSum = LF.offsets.srclineSummary(g);
+    const notes = [];
+    if (groups.length > 1) notes.push('These samples ran in ' + groups.length + ' different binaries or containing functions; offsets are shown for each separately.');
+    if (g.inlined && g.sym && g.sym !== own) notes.push(own + ' was inlined into ' + g.sym + ' here, so offsets count from the start of ' + g.sym + '.');
+    if (g.functions > 1) notes.push(g.functions + ' different kernel functions are named ' + LF.offsets.perfSymbol(name) + ' (different start addresses), so their offsets are mixed here.');
+    if (g.none > 0) notes.push(fmt(g.none) + ' (' + pctOf(g.none, g.total) + ') of this self time has no offset ([unknown] frames or missing +0x…).');
+    // Problems with pasted faddr2line output stay visible when its section is closed.
+    for (const [lvl, t] of lineMessages(res)) if (lvl === 'warn') notes.push(t);
+    const summary = h(
+      'div',
+      { class: 'note', id: 'hot-summary' },
+      'Self ',
+      h('strong', { text: fmt(hs.self) }),
+      ' ' + p.countName + ' (' + pctOf(hs.self, p.total) + ' of profile) ' + where + ', sampled at ' + g.offsets.length + ' offset' + (g.offsets.length === 1 ? '' : 's') + '. Bars show where the sampled instruction pointer was; the cost often belongs to the instruction just before.'
+    );
+    const parts = [
+      head,
+      summary,
+      pick,
+      h('div', { class: 'hs-dso', text: 'in ' + (g.dso || '(unknown binary)') + (g.sym && g.sym !== own ? ', offsets from ' + g.sym : '') }),
+      notes.map((t) => h('div', { class: 'hs-msg warn-text', text: t })),
+    ];
+    if (g.offsets.length) {
+      parts.push(offsetPlot(name, g, res && res.size, res), linesTable(name, g, res, srcSum), offsetsTable(name, g, res), faddr2lineBlock(name, g, res));
+    }
+    return h('div', { class: 'hot', id: 'hot-block' }, ...parts);
+  }
+
   function renderDetails() {
     const box = $('details-body');
     box.replaceChildren();
@@ -2457,6 +3366,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
         h('button', { type: 'button', class: 'btn', id: 'focus-path-btn', onclick: () => focusNode(node) }, 'Focus this path'),
         node.synthetic ? null : h('button', { type: 'button', class: 'btn', id: 'aggregate-btn', onclick: () => openSandwich(node.name) }, 'Aggregate this function')
       ),
+      node.synthetic || node.depth === 1 ? null : hotspotBlock(node.name, node),
       h('details', { class: 'path', open: path.length <= 12 }, h('summary', { text: 'Path (' + path.length + ' frames, root first)' }), pathList),
       bootlinBlock(LF.bootlin.lookupFor(node), node.name)
     );
@@ -2478,6 +3388,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
           ['Contexts', ctxBreakdown(agg.ctxW, agg.total)],
         ]),
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => showFlame() }, 'Back to flame graph')),
+        hotspotBlock(agg.symbol, null),
         bootlinBlock(LF.bootlin.lookupForName(agg.symbol), agg.symbol)
       );
       return;
@@ -2540,7 +3451,14 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     const warnCount = p.warnings.filter((w) => w.level !== 'info').length;
     box.replaceChildren(
       h('span', { class: 'file mono', title: p.fileName, text: p.fileName }),
-      h('span', { class: 'pill', id: 'info-format', text: p.format === 'svg' ? 'FlameGraph SVG (reconstructed)' : 'Folded stacks' + (p.hasKernelAnnotations ? ' · _[k]' : '') }),
+      h('span', {
+        class: 'pill',
+        id: 'info-format',
+        text:
+          p.format === 'svg'
+            ? 'FlameGraph SVG (reconstructed)'
+            : (p.format === 'perf-script' ? 'perf script · ' + fmt(p.stats.samples) + ' samples' : 'Folded stacks') + (p.hasKernelAnnotations ? ' · _[k]' : ''),
+      }),
       h('span', { class: 'pill', id: 'info-total', title: 'Total weight', text: 'Total ' + fmt(p.total) + ' ' + p.countName }),
       h('span', { class: 'pill', text: fmt(p.stats.nodes) + ' frames' }),
       warnCount
@@ -2729,6 +3647,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     state.view = 'flame';
     state.flame = { zoom: p.root, selected: null };
     state.sandwich = null;
+    state.hot = { scope: state.hot.scope, name: null, group: null, selOff: null, showAll: false, lines: new Map() };
     state.history = [];
     state.error = null;
     state.notice = null;
@@ -2980,6 +3899,13 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
         for (const el of document.querySelectorAll('.bl-ver')) el.textContent = ' · Bootlin version ' + v;
         const sym = $('bootlin-symbol');
         if (sym) sym.dispatchEvent(new Event('input'));
+        for (const a of document.querySelectorAll('a.hs-src-link')) {
+          const u = LF.bootlin.sourceUrl(v, a.getAttribute('data-file'), a.getAttribute('data-line'));
+          if (u) {
+            a.href = u;
+            a.title = a.getAttribute('data-file') + ':' + a.getAttribute('data-line') + ' in Bootlin (upstream Linux ' + v + ')';
+          }
+        }
       }
     };
     ver.addEventListener('input', applyVersion);

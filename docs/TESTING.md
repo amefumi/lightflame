@@ -1,7 +1,9 @@
 # Test results and handoff notes (release 1)
 
 This records the acceptance results, sample coverage, performance and known
-limitations for release 1, as asked for in the release's handoff checklist.
+limitations for release 1, as asked for in the release's handoff checklist. It
+was updated when `perf script` input and Self by offset were added (see
+[perf script input and Self by offset](#perf-script-input-and-self-by-offset)).
 Rerun everything with `node tests/run.js`
 (see [Running the tests](#running-the-tests)); each run writes a full report to
 `tests/output/report.md`.
@@ -20,20 +22,23 @@ Rerun everything with `node tests/run.js`
 
 | Suite | Chromium | Firefox | Node (core only) |
 |---|---|---|---|
-| Unit tests (`tests/unit.test.js`) | 37 pass | 37 pass | 29 pass, 8 skipped (SVG tests need `DOMParser`) |
-| Acceptance AT-01 to AT-09 and AT-11 (real UI) | 10 pass | 10 pass | — |
+| Unit tests (`tests/unit.test.js`) | 45 pass | 45 pass | 37 pass, 8 skipped (SVG tests need `DOMParser`) |
+| Acceptance AT-01 to AT-09, AT-11 and AT-12 (real UI) | 11 pass | 11 pass | — |
 | AT-10 on 10 real samples | 10 pass | 10 pass | — |
 | `samples/index.json` matches the sample files | — | — | pass |
+| perf script checks: fixture and 6 real files ([below](#perf-script-input-and-self-by-offset)) | — | — | 7 pass |
 
-Unit tests cover parsing (folded and SVG), path selection and search coverage,
-aggregation, context propagation and Bootlin URL construction. One unit test
-parses SVG produced by the real `flamegraph.pl` when the runner gets
-`--flamegraph=DIR`; it passed in both browsers.
+Unit tests cover parsing (folded, SVG and `perf script`), path selection and
+search coverage, aggregation, context propagation, self by offset, faddr2line
+output and Bootlin URL construction. One unit test parses SVG produced by the
+real `flamegraph.pl` when the runner gets `--flamegraph=DIR`; it passed in both
+browsers.
 
 ## Acceptance tests
 
 Every test runs in a fresh page. It also fails if the page logs an error, opens
-a dialog, makes any network request, or shows `null`, `undefined` or `NaN`.
+a dialog, makes any network request, or shows `null`, `undefined`, `NaN` or
+`[object …]` (a value rendered as text instead of as an element).
 
 | ID | What was checked | Chromium | Firefox |
 |---|---|---|---|
@@ -47,6 +52,7 @@ a dialog, makes any network request, or shows `null`, `undefined` or `NaN`.
 | AT-08 | `main` and `work` are User space; `entry_SYSCALL_64_after_hwframe…ksys_read` is System call; the nested interrupt path is HardIRQ; sibling `vfs_read` returns to System call. Pixel colors match, and the inferred rule is named in the details. | Pass | Pass |
 | AT-09 | Empty file, malformed XML, invalid folded (with line numbers) and a non-flamegraph SVG are refused with actionable messages and no graph. An SVG with `<script>`, `onload`, `<image>`, `<foreignObject>` and a link opens as data: nothing runs, nothing is mounted, no request is made, and an `<img …>` frame name shows as text. After a failure the previous profile stays open. A partly invalid file opens and lists the skipped lines by number. A later valid file opens. Dropping two files is refused; dropping one opens it. | Pass | Pass |
 | AT-10 | All real samples, below. | Pass | Pass |
+| AT-12 | **perf script input** (added after release 1). The fixture opens as `perf script · 19 samples · _[k]`, `Total 1,432 cycles:P`, with the skipped second event reported. `net_devmem_put_net_iov` has paths 850 and 150. Self by offset lists +0x1f 79.00%, +0x0 8.00%, +0xe 6.40%, +0x24 4.20%, +0x12 2.40%, with one bar per offset and a tooltip; This path gives +0x1f 81.18%. The faddr2line command is exact and Copy gives feedback. Pasting the real faddr2line output gives `devmem.c:354` 92.00% and `devmem.c:353` 8.00% (92.94% / 7.06% on the path), the inline chain per offset, the size `+0x90 (end)`, and Bootlin source links that follow the version. Selecting a row marks its bar. Output from a build where the function is shorter shows a visible warning; Clear removes the lines. The sandwich center shows the whole function; a module function's command names its `.ko` in the build tree; folded input explains what is needed. | Pass | Pass |
 | AT-11 | **Example** button (added after release 1 scope). Opened from disk, it loads the built-in example and explains why. On a fake https origin served from the repository, as on GitHub Pages, the site root redirects to the viewer. Three clicks then load three listed samples, each different from the previous one, and the notice names the file. Only the same origin is contacted. | Pass | Pass |
 
 ## AT-10: real samples
@@ -101,6 +107,57 @@ drops the `_[k]` annotation.
 | S9 vs S8 | Totals and all 848 frame weights equal. Self / unresolved exact. Omitted 2.36%. Contexts agree. |
 | S6 vs S5 | Same totals and frames. 7,595 frames share a context. 5 move from User space to Unknown, 92,229,463 self weight (0.10%). These are incomplete stacks, where perf recorded a kernel frame such as `__switch_to_[k]` or `sync_regs_[k]` directly under a user frame with no entry frame. With `_[k]` they are labeled "Incomplete stack"; without annotations they can only inherit the user context (see limitations). |
 
+## perf script input and Self by offset
+
+LightFlame reads `perf script` text directly and keeps the offset of every
+sample's leaf frame. Three things are checked outside the viewer by
+`node tests/run.js`, for the fixture on every run and for any real file passed
+with `--perf-script=FILE,...`:
+
+- **Call tree.** With `--flamegraph=DIR`, `stackcollapse-perf.pl` folds the same
+  file, and every path and weight must be equal once `_[k]` is removed. Against
+  `stackcollapse-perf.pl --kernel`, `_[k]` may differ only on kernel-module
+  (`.ko`) symbols, which LightFlame annotates, and on `[vdso]` symbols, which it
+  does not.
+- **Offsets.** [tests/perfscript_oracle.py](../tests/perfscript_oracle.py) sums
+  leaf-frame periods per (symbol, DSO, offset) from the text, sharing no code
+  with the viewer. Every weight must match. When perf had debug info, a sample
+  can end in an inlined function (`func+0x5f (inlined)`); its offset counts
+  from the function it was inlined into, the first real frame at the same
+  address, and both sides attribute it there.
+- **Accounting.** For every frame, its offsets (plus the weight without an
+  offset) add up to its self weight.
+
+| File | Size | Samples | Frames | Tree vs stackcollapse-perf.pl | `_[k]` vs `--kernel` | Offsets vs oracle |
+|---|---|---|---|---|---|---|
+| `tests/fixtures/perf-script.perf` (synthetic) | 16,271 B | 19 | 47 | all 47 paths equal | 3 module, 1 vDSO symbol | 10 weights equal |
+| Kernel profile: devmem io_uring client, Linux 6.18.20 (local capture) | 7,007,618 B | 5,163 | 2,092 | all 2,092 paths equal | 44 module, 1 vDSO symbol | 2,676 weights equal |
+| Capture of S5 (`perf_core_119.perf`, with inlined frames) | 15,005,506 B | 11,235 | 7,600 | all 7,600 paths equal | 46 module symbols | 2,777 weights equal |
+| Capture of S8 (`perf_core_1.perf`, mostly user space, C++) | 15,187,849 B | 11,948 | 1,877 | all 1,877 paths equal | 34 module, 1 vDSO symbol | 1,399 weights equal |
+| Capture of S3 (`perf_core_31.perf`) | 22,548,850 B | 11,258 | 15,136 | all 15,136 paths equal | 41 module, 1 vDSO symbol | 2,369 weights equal |
+| User-space test program recorded on the test machine, `perf script -F +srcline` | 377,902 B | 2,562 | 15 | all 15 paths equal | none | 19 weights equal |
+| The same program recorded without `-g` | 187,893 B | 1,270 | 8 | stackcollapse-perf.pl folds nothing | — | 20 weights equal |
+
+The captures of S3, S5 and S8 give the same frame counts as those samples,
+which `stackcollapse-perf.pl` folded from these files. Except where stated,
+the real captures are not in the repository. The `perf script` file of S1's
+capture (81 MB, 45,093 samples) gives the same 25,854 frames as
+`samples/devmem-kperf-client-4c4t4s.folded`, with identical weights and total
+704,779,558,855.
+
+Source lines were checked once by hand on the kernel profile. The generated
+command for `net_devmem_put_net_iov` was run in the matching 6.18.20 build tree
+(46 s, almost all of it reading the 406 MB `vmlinux`), and its output gave
+`net/core/devmem.c:354` 92.1% and `:353` 7.9%, the same as an independent
+`llvm-symbolizer` run. That output is the `faddr2line-devmem.txt` fixture.
+
+Import of real `perf script` files (parse / first render, ms, Chromium / Firefox):
+
+| File | Size | Samples | Frames | Parse | Render | Self by offset panel |
+|---|---|---|---|---|---|---|
+| Kernel profile above | 7.0 MB | 5,163 | 2,092 | 241 / 228 | 22 / 22 | 19 / 22 |
+| Largest local capture (devmem kperf baseline client) | 83 MB | 45,617 | 17,443 | 1,621 / 1,741 | 28 / 24 | 15 / 21 |
+
 ## Performance
 
 All timings are in milliseconds, Chromium / Firefox:
@@ -136,6 +193,13 @@ rectangles pairwise. A full redraw of the largest profiles takes 20–35 ms.
 - **The first frame is treated as the process (comm) root**, as `stackcollapse-perf.pl` writes it. For folded files whose first frame is a real function, that frame gets no context of its own and no Bootlin link (a manual lookup still works).
 - **Narrow frames are not drawn.** Frames narrower than 0.2 px at the current zoom are skipped when drawing, though they remain searchable. Focusing a search result zooms so it is drawn.
 - **Bootlin** shows upstream source for the chosen tag and lists definitions and references of the identifier. It cannot confirm offline that the symbol exists in that version.
+- **Self by offset needs `perf script` input.** Folded stacks and SVGs no longer contain offsets.
+- **An offset is where the sample landed, not necessarily the costly instruction.** Even precise events tend to land just after the instruction that stalled.
+- **Source lines are only right for the exact build that was profiled.** LightFlame cannot check that. It warns only when a sampled offset lies past the end of the function in the pasted output, which proves a mismatch.
+- **Inlined frames without their function.** perf sometimes prints an inlined frame without the frame of the function it was inlined into; its offset has no known base, so those samples count as "no offset".
+- **Functions that share a name.** Offsets of different kernel functions with the same name (static functions) are mixed in one table; the panel says so when their start addresses differ. faddr2line then lists every match, and the first is shown.
+- **C++ and Rust user-space symbols.** perf prints demangled names and the tidied frame name drops the argument list, so the generated faddr2line command may not find such a symbol, which faddr2line looks up by its symbol-table name.
+- **Large `perf script` files are parsed on the page's main thread**: an 83 MB file blocks the page for about 1.7 s.
 
 ## Tests that could not run, or ran in a reduced form
 
@@ -143,6 +207,8 @@ rectangles pairwise. A full redraw of the largest profiles takes 20–35 ms.
 - **Drag and drop** was exercised with synthetic `DataTransfer` drop events; dragging from a desktop file manager was not automated.
 - **Only Chromium and Firefox on Linux, at device pixel ratio 1**, were tested. Safari, Windows/macOS builds and high-DPI rendering were not.
 - **GitHub Pages itself** was not tested; AT-11 serves the repository from a fake https origin inside the browser instead.
+- **The clipboard** was not checked: headless browsers may refuse it, so AT-12 checks only that Copy gives feedback (copied, or a prompt to copy by hand).
+- **faddr2line is not run by the test suite.** The fixture is its real output, captured once from a 6.18.20 build tree.
 
 ## Running the tests
 
@@ -152,7 +218,9 @@ npm install                                   # installs Playwright (test-only)
 npx playwright install chromium firefox
 node run.js                                   # unit + acceptance + samples/
 node run.js --node-only                       # core unit tests, no browser
-node run.js --flamegraph=/path/to/FlameGraph  # also test real flamegraph.pl output
+node run.js --flamegraph=/path/to/FlameGraph  # also test real flamegraph.pl output,
+                                              # and perf script trees against stackcollapse-perf.pl
+node run.js --perf-script=a.perf,b.perf       # also check real perf script files
 python3 fixtures/make_fixtures.py             # regenerate synthetic fixtures
 ```
 

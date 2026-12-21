@@ -134,7 +134,137 @@ AT07_STACKS = [
 ]
 
 
+KALLSYMS = "[kernel.kallsyms]"
+MLX5 = "/lib/modules/6.18.20/kernel/drivers/net/ethernet/mellanox/mlx5/core/mlx5_core.ko"
+LIBC = "/usr/lib/x86_64-linux-gnu/libc.so.6"
+APP = "/usr/bin/app"
+# Start addresses of functions in this made-up boot (KASLR applied). A frame's
+# address is start + offset, as perf prints it.
+STARTS = {}
+
+
+def start_of(sym, dso):
+    key = (sym, dso)
+    if key not in STARTS:
+        base = {KALLSYMS: 0xFFFFFFFFA6A00000, MLX5: 0xFFFFFFFFC0C00000, LIBC: 0x7F3A1C000000, APP: 0x55D0C2400000}.get(dso, 0x7FFF00000000)
+        STARTS[key] = base + 0x1000 * (len(STARTS) + 1)
+    return STARTS[key]
+
+
+def frame(sym, off, dso=KALLSYMS, start=None):
+    if sym == "[unknown]":
+        return "\t%16x [unknown] (%s)" % (0xFFFFFFFFC0C6DE98 if dso == KALLSYMS else 0, dso)
+    addr = (start if start is not None else start_of(sym, dso)) + off
+    return "\t%16x %s+0x%x (%s)" % (addr, sym, off, dso)
+
+
+def sample(comm, pid, cpu, t, period, event, frames):
+    """perf script record: header, frames leaf first, blank line."""
+    head = "%s %s [%03d] %.6f: %10d %s: " % (comm, pid, cpu, 687883.0 + t, period, event)
+    return head + "\n" + "\n".join(frames) + "\n\n"
+
+
+# Root-first kernel paths (function, offset of the return address).
+IDLE_RX = [
+    ("common_startup_64", 0x13E), ("start_secondary", 0x128), ("cpu_startup_entry", 0x30), ("do_idle", 0x272),
+    ("call_cpuidle", 0x21), ("cpuidle_enter", 0x32), ("cpuidle_enter_state", 0xDE), ("asm_common_interrupt", 0x2B),
+    ("common_interrupt", 0xA0), ("irq_exit_rcu", 0x12), ("__irq_exit_rcu", 0x96), ("handle_softirqs", 0xD3),
+    ("net_rx_action", 0x1A6), ("__napi_poll", 0x33),
+]
+MLX5_POLL = [("mlx5e_napi_poll", 0x109, MLX5), ("mlx5e_poll_rx_cq", 0x13F, MLX5)]
+RX_TO_DEVMEM = [("mlx5e_handle_rx_cqe_mpwrq_shampo", 0x2D1, MLX5), ("napi_pp_put_page", 0x5C), ("page_pool_put_unrefed_netmem", 0x30)]
+SYSCALL_TO_DEVMEM = [
+    ("entry_SYSCALL_64_after_hwframe", 0x76), ("do_syscall_64", 0x82), ("__x64_sys_recvmsg", 0x1D), ("__sys_recvmsg", 0x8A),
+    ("tcp_recvmsg", 0x5F), ("tcp_recvmsg_locked", 0x2E1), ("skb_release_data", 0x11C),
+]
+
+
+def chain(root_first):
+    """Leaf-first frame lines from a root-first list of (sym, off[, dso])."""
+    return [frame(*f) for f in reversed(root_first)]
+
+
+def perf_script_fixture():
+    out = [
+        "# ========\n",
+        "# captured on    : Sat Dec 19 12:00:00 2026\n",
+        "# cmdline : /usr/bin/perf record -F 999 -a -g -- sleep 5\n",
+        "# ========\n",
+        "#\n",
+    ]
+    t = 0.0
+
+    def add(comm, pid, period, frames, event="cycles:P", cpu=91):
+        nonlocal t
+        t += 0.001
+        out.append(sample(comm, pid, cpu, t, period, event, frames))
+
+    softirq = IDLE_RX + MLX5_POLL + RX_TO_DEVMEM
+    syscall = [("[unknown]", 0, "[unknown]")] + SYSCALL_TO_DEVMEM
+    # net_devmem_put_net_iov self: 850 under SoftIRQ, 150 in a syscall; offsets as in faddr2line-devmem.txt.
+    for off, w in [(0x1F, 400), (0x1F, 290), (0x0, 60), (0xE, 50), (0x24, 30), (0x12, 20)]:
+        add("swapper", "0", w, chain(softirq + [("net_devmem_put_net_iov", off)]))
+    for off, w in [(0x1F, 100), (0x0, 20), (0xE, 14), (0x24, 12), (0x12, 4)]:
+        add("app", "4242/4243", w, chain(syscall + [("net_devmem_put_net_iov", off)]), cpu=2)
+    # A kernel module function as the leaf, and an unresolved kernel address.
+    add("swapper", "0", 50, chain(IDLE_RX + MLX5_POLL))
+    add("swapper", "0", 5, chain(IDLE_RX + MLX5_POLL[:1] + [("[unknown]", 0, KALLSYMS)]))
+    # User space: main, and a vDSO call that runs in user mode.
+    user = [("_start", 0x25, APP), ("__libc_start_main_impl", 0x85, LIBC), ("__libc_start_call_main", 0x7A, LIBC)]
+    add("app", "4242/4242", 300, chain(user + [("main", 0x20, APP)]), cpu=2)
+    add("app", "4242/4242", 40, chain(user + [("main", 0x44, APP), ("__vdso_clock_gettime", 0x5D, "[vdso]")]), cpu=2)
+    # A process name with a space and a C++ symbol with arguments.
+    add("V8 WorkerThread", "4242/4250", 25, [frame("v8::internal::Heap::Scavenge(int)", 0x44, APP), frame("start_thread", 0x2B8, LIBC)], cpu=1)
+    # Two different static kernel functions that share a name (different start addresses).
+    kw = [("ret_from_fork_asm", 0x1A), ("ret_from_fork", 0x31), ("kthread", 0xF5), ("worker_thread", 0x24B), ("process_one_work", 0x17E)]
+    add("kworker/3:1", "211", 7, [frame("cleanup", 0x10, start=0xFFFFFFFFA7C00000)] + chain(kw), cpu=3)
+    add("kworker/3:1", "211", 3, [frame("cleanup", 0x8, start=0xFFFFFFFFA7D00000)] + chain(kw), cpu=3)
+    # perf sometimes prints an implausible offset; it must not count as one.
+    add("swapper", "0", 2, ["\tffffffffa6b8ba10 cpu_startup_entry+0x800047c022ec ([kernel.kallsyms])"] + chain(IDLE_RX[:2]))
+    # A second event: skipped, as stackcollapse-perf.pl keeps only the first.
+    add("app", "4242/4242", 5000, chain(user + [("main", 0x20, APP)]), event="instructions:P", cpu=2)
+    return "".join(out)
+
+
+# Real output of scripts/faddr2line from Linux 6.18.20 (x86-64) for the sampled
+# offsets of net_devmem_put_net_iov used in perf-script.perf.
+FADDR2LINE_DEVMEM = """\
+net_devmem_put_net_iov+0x1f/0x90:
+__refcount_sub_and_test at include/linux/refcount.h:394
+(inlined by) __refcount_dec_and_test at include/linux/refcount.h:432
+(inlined by) refcount_dec_and_test at include/linux/refcount.h:450
+(inlined by) net_devmem_dmabuf_binding_put at net/core/devmem.h:135
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354
+
+net_devmem_put_net_iov+0x0/0x90:
+net_devmem_put_net_iov at net/core/devmem.c:353
+
+net_devmem_put_net_iov+0xe/0x90:
+net_devmem_iov_binding at net/core/devmem.h:110
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354
+
+net_devmem_put_net_iov+0x24/0x90:
+__refcount_sub_and_test at include/linux/refcount.h:399
+(inlined by) __refcount_dec_and_test at include/linux/refcount.h:432
+(inlined by) refcount_dec_and_test at include/linux/refcount.h:450
+(inlined by) net_devmem_dmabuf_binding_put at net/core/devmem.h:135
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354
+
+net_devmem_put_net_iov+0x12/0x90:
+arch_atomic_fetch_add at arch/x86/include/asm/atomic.h:93
+(inlined by) raw_atomic_fetch_sub_release at include/linux/atomic/atomic-arch-fallback.h:949
+(inlined by) atomic_fetch_sub_release at include/linux/atomic/atomic-instrumented.h:401
+(inlined by) __refcount_sub_and_test at include/linux/refcount.h:389
+(inlined by) __refcount_dec_and_test at include/linux/refcount.h:432
+(inlined by) refcount_dec_and_test at include/linux/refcount.h:450
+(inlined by) net_devmem_dmabuf_binding_put at net/core/devmem.h:135
+(inlined by) net_devmem_put_net_iov at net/core/devmem.c:354
+"""
+
+
 def main():
+    write("perf-script.perf", perf_script_fixture())
+    write("faddr2line-devmem.txt", FADDR2LINE_DEVMEM)
     write(
         "example.folded",
         "app;do_syscall_64;send;shared;copy 30\n"
