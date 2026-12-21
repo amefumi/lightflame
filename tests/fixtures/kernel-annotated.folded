@@ -1,0 +1,4 @@
+swapper;common_startup_64_[k];start_secondary_[k];cpu_startup_entry_[k];do_idle_[k];asm_common_interrupt_[k];common_interrupt_[k];irq_exit_rcu_[k];__irq_exit_rcu_[k];handle_softirqs_[k];net_rx_action.isra.0_[k];__napi_poll_[k] 9
+app;[libc.so.6];__GI___libc_read;entry_SYSCALL_64_after_hwframe_[k];do_syscall_64_[k];ksys_read_[k] 4
+app;unwinder_lost_[k];mystery_[k] 2
+kworker/1:0;ret_from_fork_asm_[k];ret_from_fork_[k];kthread_[k];worker_thread_[k];process_one_work_[k];do_work_[k] 3

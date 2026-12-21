@@ -1,0 +1,5 @@
+app;do_syscall_64;send;shared;copy 30
+app;do_syscall_64;send;shared;free 10
+app;asm_common_interrupt;__handle_irq_event_percpu;shared;ack 20
+ksoftirqd;handle_softirqs;net_rx_action;shared;free 25
+app;other 15

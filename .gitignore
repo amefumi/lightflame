@@ -1,0 +1,18 @@
+# Real profiles stay local: they can reveal hosts, workloads and private code.
+samples/*
+!samples/README.md
+
+# Test tooling and output
+tests/node_modules/
+tests/package-lock.json
+tests/output/
+node_modules/
+
+# Editors and OS
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Local requirements notes (not published)
+development.md

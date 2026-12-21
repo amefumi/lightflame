@@ -1,0 +1,2947 @@
+<!DOCTYPE html>
+<!--
+  LightFlame — a lightweight, offline viewer for Linux perf flame graphs.
+  Opens FlameGraph SVGs (flamegraph.pl) and folded stacks; everything runs in this page.
+  Source: https://github.com/amefumi/lightflame · SPDX-License-Identifier: MIT
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>LightFlame · perf flame graph viewer</title>
+<style>
+:root {
+  --bg: #f1f5f9; --panel: #ffffff; --border: #e2e8f0; --border-strong: #cbd5e1;
+  --text: #0f172a; --muted: #64748b; --accent: #2563eb; --accent-weak: #dbeafe;
+  --warn: #b45309; --warn-bg: #fffbeb; --warn-border: #fcd34d;
+  --err: #b91c1c; --err-bg: #fef2f2; --err-border: #fca5a5;
+  --info-bg: #eff6ff; --info-border: #bfdbfe;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 13px/1.45 var(--sans); color: var(--text); background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+[hidden] { display: none !important; }
+
+/* Header */
+.topbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: .2px; display: flex; align-items: center; gap: 6px; }
+.brand .logo { width: 18px; height: 18px; border-radius: 4px; background: linear-gradient(180deg, #fde68a 0%, #fb923c 55%, #ef4444 100%); }
+.profile-info { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1 1 320px; }
+.profile-info .file { font-weight: 600; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #f1f5f9; border: 1px solid var(--border); font-size: 12px; white-space: nowrap; color: inherit; text-decoration: none; }
+.pill.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+.pill.ok { color: #15803d; }
+.btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: #fff; cursor: pointer; text-decoration: none; color: var(--text); white-space: nowrap; }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: #f8fafc; border-color: #94a3b8; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover:not([aria-disabled="true"]) { background: #1d4ed8; }
+.btn.small { padding: 2px 8px; font-size: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: #fff; padding: 4px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border-strong); }
+.seg button[aria-pressed="true"] { background: var(--accent-weak); color: #1e3a8a; font-weight: 600; }
+.version { display: flex; align-items: center; gap: 6px; position: relative; }
+.version input { width: 110px; padding: 3px 6px; border: 1px solid var(--border-strong); border-radius: 6px; font-family: var(--mono); }
+.version input.invalid { border-color: var(--err); background: var(--err-bg); }
+.version .verr { position: absolute; top: 100%; right: 0; margin-top: 2px; font-size: 11px; color: var(--err); white-space: nowrap; background: #fff; padding: 1px 4px; border-radius: 4px; z-index: 5; }
+
+/* Banners */
+#banners:empty { display: none; }
+.banner { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.banner.error { background: var(--err-bg); border-color: var(--err-border); color: #7f1d1d; display: grid; gap: 4px; }
+.banner.error .btn { justify-self: start; }
+.banner.notice { background: var(--info-bg); border-color: var(--info-border); color: #1e3a8a; }
+.err-details { margin: 2px 0; padding-left: 18px; max-height: 120px; overflow: auto; font-size: 12px; }
+.hint { color: #7c2d12; }
+
+/* Main layout */
+main.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 400px; }
+.graph-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border); background: #fff; }
+.graph-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.tabs { display: inline-flex; gap: 2px; margin-left: 6px; }
+.tab { border: 1px solid transparent; background: transparent; padding: 3px 10px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; max-width: 360px; }
+.tab[aria-selected="true"] { background: var(--accent-weak); color: #1e3a8a; font-weight: 600; }
+.tab .tab-name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .x { border: 0; background: transparent; cursor: pointer; padding: 0 2px; color: var(--muted); font-size: 14px; line-height: 1; }
+.breadcrumb { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+.views { position: relative; flex: 1; min-height: 0; }
+.view { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.scroller { overflow-y: auto; overflow-x: hidden; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+canvas { display: block; flex: none; }
+/* Flame graphs grow upwards: keep the root (or the sandwich center) at the bottom edge. */
+#flame-canvas, #callers-canvas { margin-top: auto; }
+.statusbar { padding: 3px 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 22px; }
+.half-label { font-size: 11px; color: var(--muted); padding: 2px 10px; background: #f8fafc; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
+.half-label.bottom { border-bottom: 0; border-top: 1px solid var(--border); }
+.side-empty { padding: 8px 10px; color: var(--muted); font-size: 12px; }
+.center-bar { padding: 6px 10px; background: #0f172a; color: #f8fafc; cursor: pointer; border-top: 2px solid #0f172a; border-bottom: 2px solid #0f172a; }
+.center-bar .cb-top { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.center-bar .cb-name { font-weight: 700; font-size: 14px; word-break: break-all; }
+.center-bar .cb-stats { color: #cbd5e1; }
+.cb-bar, .ctx-bar { display: flex; height: 8px; border-radius: 3px; overflow: hidden; margin: 4px 0; background: #e2e8f0; position: relative; }
+.cb-bar.mixed::after, .ctx-bar.mixed::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, rgba(15,23,42,.35) 0 1px, transparent 1px 5px); }
+.cb-ctx { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; align-items: center; }
+.center-bar .ctx-chip { color: #f8fafc; }
+.empty-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.empty-card { max-width: 560px; text-align: center; border: 2px dashed var(--border-strong); border-radius: 12px; padding: 32px 28px; background: #f8fafc; }
+.empty-card h2 { margin: 0 0 8px; font-size: 18px; }
+.empty-card p { margin: 8px 0; color: var(--muted); }
+.empty-card .row { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+#drop-overlay { position: fixed; inset: 0; background: rgba(37, 99, 235, .12); border: 3px dashed var(--accent); display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 600; color: #1e3a8a; z-index: 50; pointer-events: none; }
+.tooltip { position: fixed; z-index: 40; pointer-events: none; max-width: 560px; background: #0f172a; color: #f8fafc; padding: 6px 8px; border-radius: 6px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+.tooltip .tip-name { font-family: var(--mono); font-weight: 600; word-break: break-all; margin-bottom: 2px; }
+.tooltip .muted { color: #94a3b8; }
+.tip-ctx { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+
+/* Sidebar */
+.sidebar { overflow-y: auto; min-height: 0; background: var(--bg); }
+.panel { background: var(--panel); border-bottom: 1px solid var(--border); padding: 10px 12px; }
+.panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 8px; }
+.search-row { display: flex; gap: 6px; }
+.search-row input[type=search] { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 6px; font-family: var(--mono); }
+.search-opts { display: flex; align-items: center; gap: 12px; margin: 6px 0; font-size: 12px; }
+#search-summary { font-size: 12.5px; margin: 4px 0 6px; }
+.empty-results { padding: 8px; border: 1px dashed var(--border-strong); border-radius: 6px; background: #f8fafc; }
+.results { list-style: none; margin: 0; padding: 0; max-height: 42vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+.results:empty { display: none; }
+.result { display: flex; border-bottom: 1px solid var(--border); }
+.result:last-child { border-bottom: 0; }
+.result.active { background: var(--accent-weak); }
+.result-main { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 6px 8px; cursor: pointer; display: grid; gap: 2px; }
+.result-main:hover { background: #f8fafc; }
+.result.active .result-main:hover { background: #cfe0fd; }
+.r-head { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; }
+.r-sym { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+.r-w { font-family: var(--mono); font-size: 12px; white-space: nowrap; color: #334155; }
+.r-path { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.r-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.r-agg { border: 0; border-left: 1px solid var(--border); background: transparent; padding: 0 8px; cursor: pointer; font-size: 11px; color: var(--accent); }
+.r-agg:hover { background: var(--accent-weak); }
+.more { padding: 6px; text-align: center; }
+.swatch { display: inline-block; width: 11px; height: 11px; border-radius: 2px; border: 1px solid rgba(15,23,42,.25); vertical-align: -1px; flex: none; }
+.swatch.mixed { background: repeating-linear-gradient(135deg, #60A5FA 0 3px, #4ADE80 3px 6px, #F87171 6px 9px, #FB923C 9px 12px); }
+.swatch.unresolved { background: repeating-linear-gradient(135deg, #94a3b8 0 1px, #eef2f7 1px 4px); }
+.ctx-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; white-space: nowrap; }
+.badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: #f1f5f9; border: 1px solid var(--border); color: #334155; white-space: nowrap; }
+.badge.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+.badge.err { background: var(--err-bg); border-color: var(--err-border); color: var(--err); }
+.badge.small { font-size: 10px; margin-left: 4px; }
+.sym { font-weight: 700; font-size: 13.5px; overflow-wrap: anywhere; margin-bottom: 4px; user-select: all; }
+.flags { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
+dl.kv { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 3px 8px; margin: 6px 0; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; word-break: break-word; }
+.ctx-how { font-size: 12px; color: #334155; margin-top: 2px; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.path-list { margin: 4px 0 0; padding-left: 24px; font-size: 11.5px; max-height: 260px; overflow: auto; }
+.linkish { border: 0; background: none; padding: 0; cursor: pointer; color: #1e40af; text-align: left; word-break: break-all; font: inherit; }
+.linkish:hover { text-decoration: underline; }
+.bootlin { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.bootlin-head { margin-bottom: 4px; }
+.bootlin-row { display: flex; gap: 6px; }
+.bootlin-row input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 6px; }
+.url { font-size: 11px; color: #334155; margin-top: 4px; word-break: break-all; }
+.note { font-size: 11.5px; margin-top: 3px; }
+.warn-text { color: var(--warn); }
+.ctx-breakdown .ctx-list { list-style: none; padding: 0; margin: 2px 0 0; display: grid; gap: 1px; }
+.ctx-breakdown .ctx-list li { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.mixed-flag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; }
+.legend { list-style: none; padding: 0; margin: 6px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; }
+.legend li { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.legend .lg-val { margin-left: auto; color: var(--muted); font-size: 11px; }
+.warning { font-size: 12px; margin: 4px 0; }
+.warning summary { cursor: pointer; }
+.warning ul { margin: 4px 0; padding-left: 18px; max-height: 160px; overflow: auto; }
+.lvl { display: inline-block; font-size: 10px; text-transform: uppercase; padding: 0 4px; border-radius: 3px; font-weight: 700; }
+.lvl.warning { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+.lvl.info { background: var(--info-bg); color: #1e40af; border: 1px solid var(--info-border); }
+.lvl.error { background: var(--err-bg); color: var(--err); border: 1px solid var(--err-border); }
+.sum-main { margin-bottom: 2px; }
+@media (max-width: 900px) {
+  main.layout { grid-template-columns: 1fr; grid-template-rows: minmax(300px, 1fr) auto; }
+  .sidebar { max-height: 45vh; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo" aria-hidden="true"></span>LightFlame</div>
+  <button type="button" class="btn" id="open-btn" title="Open a .svg or .folded file (or drop it anywhere)">Open…</button>
+  <input type="file" id="file-input" accept=".svg,.folded,.txt,.collapsed,.stacks,.out,image/svg+xml,text/plain" hidden>
+  <button type="button" class="btn" id="example-btn" title="Load the small built-in example profile">Example</button>
+  <div class="profile-info" id="profile-info"></div>
+  <div class="seg" role="group" aria-label="Frame colors">
+    <button type="button" id="color-standard" aria-pressed="true">Standard colors</button>
+    <button type="button" id="color-context" aria-pressed="false">Context colors</button>
+  </div>
+  <label class="version" title="Linux version used for Bootlin lookups, e.g. v6.6 or latest">
+    <span>Bootlin</span>
+    <input id="bootlin-version" list="kernel-versions" value="latest" spellcheck="false" autocomplete="off" aria-describedby="version-error">
+    <span class="verr" id="version-error" hidden>Use latest or a tag like v6.6</span>
+  </label>
+  <datalist id="kernel-versions">
+    <option value="latest"></option>
+    <option value="v6.18"></option>
+    <option value="v6.17"></option>
+    <option value="v6.12"></option>
+    <option value="v6.6"></option>
+    <option value="v6.1"></option>
+    <option value="v5.15"></option>
+    <option value="v5.10"></option>
+    <option value="v5.4"></option>
+    <option value="v4.19"></option>
+  </datalist>
+</header>
+<div id="banners" aria-live="polite"></div>
+<main class="layout">
+  <section class="graph-pane" aria-label="Flame graph">
+    <div class="graph-toolbar">
+      <button type="button" class="btn small" id="back-btn" title="Back to the previous view (Backspace)" disabled>← Back</button>
+      <button type="button" class="btn small" id="reset-btn" title="Show the whole profile" disabled>Reset zoom</button>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" id="tab-flame" aria-selected="true">Flame graph</button>
+        <button type="button" class="tab" role="tab" id="tab-sandwich" aria-selected="false" hidden>Sandwich: <span class="tab-name" id="tab-sandwich-name"></span><span class="x" id="tab-sandwich-close" role="button" title="Close sandwich view" aria-label="Close sandwich view">×</span></button>
+      </div>
+      <div class="breadcrumb" id="breadcrumb"></div>
+    </div>
+    <div class="views" id="views">
+      <div class="view" id="flame-view" hidden>
+        <div class="scroller" id="flame-scroller"><canvas id="flame-canvas" aria-label="Flame graph; frame width is inclusive weight"></canvas></div>
+      </div>
+      <div class="view" id="sandwich-view" hidden>
+        <div class="half-label"><span>▲ Callers (immediate callers nearest the center)</span><span>scaled to the center</span></div>
+        <div class="scroller" id="callers-scroller"><div class="side-empty" id="callers-empty" hidden>No callers: the symbol is a root frame.</div><canvas id="callers-canvas" aria-label="Callers of the selected function"></canvas></div>
+        <div class="center-bar" id="sandwich-center" title="Click to reset both sides"></div>
+        <div class="scroller" id="callees-scroller"><div class="side-empty" id="callees-empty" hidden>No callees.</div><canvas id="callees-canvas" aria-label="Callees of the selected function"></canvas></div>
+        <div class="half-label bottom"><span>▼ Callees (immediate callees nearest the center)</span><span>recursive calls stay below the center</span></div>
+      </div>
+      <div class="empty-state" id="empty-state">
+        <div class="empty-card">
+          <h2>Open a perf flame graph</h2>
+          <p>Drop a FlameGraph <strong>.svg</strong> (from flamegraph.pl) or a <strong>.folded</strong> stack file anywhere on this page, or choose one.</p>
+          <p class="small">Files are read and analyzed locally in this page. Nothing is uploaded.</p>
+          <div class="row">
+            <button type="button" class="btn primary" id="empty-open-btn">Choose file…</button>
+            <button type="button" class="btn" id="empty-example-btn">Load example</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="statusbar" id="statusbar"></div>
+  </section>
+  <aside class="sidebar">
+    <section class="panel" id="search-panel" aria-label="Search">
+      <h2>Search</h2>
+      <div class="search-row">
+        <input type="search" id="search-input" placeholder="Function name (/ to focus)" spellcheck="false" autocomplete="off" aria-label="Search symbols">
+        <button type="button" class="btn small" id="search-clear">Clear</button>
+      </div>
+      <div class="search-opts"><label><input type="checkbox" id="search-exact"> Exact symbol</label></div>
+      <div id="search-summary"></div>
+      <ul class="results" id="search-results"></ul>
+    </section>
+    <section class="panel" id="occurrences-panel" hidden>
+      <h2 id="occurrences-title">Paths</h2>
+      <p class="muted small" id="occurrences-summary"></p>
+      <ul class="results" id="occurrences-list"></ul>
+    </section>
+    <section class="panel" id="details-panel" aria-label="Details">
+      <h2>Details</h2>
+      <div id="details-body"></div>
+    </section>
+    <section class="panel" id="legend-panel" aria-label="Legend">
+      <h2>Execution context</h2>
+      <div id="legend-body"></div>
+    </section>
+    <section class="panel" id="warnings-panel" hidden>
+      <h2>Import notes</h2>
+      <div id="warnings-body"></div>
+    </section>
+  </aside>
+</main>
+<div id="drop-overlay" hidden>Drop one .svg or .folded file</div>
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<script id="lightflame-core">
+/* LightFlame core — parsing, call tree, search, aggregation, contexts, Bootlin.
+ *
+ * This file is the readable source of the <script id="lightflame-core"> block
+ * in lightflame.html. It has no DOM dependency except the DOMParser instance
+ * passed to the SVG importer, so it also runs under Node for tests.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+(function (global) {
+  'use strict';
+
+  const LF = { version: '1.0.0' };
+
+  /* ------------------------------------------------------------------ *
+   * Errors and formatting
+   * ------------------------------------------------------------------ */
+
+  class ImportError extends Error {
+    constructor(message, details, hint) {
+      super(message);
+      this.name = 'ImportError';
+      this.details = details || [];
+      this.hint = hint || '';
+    }
+  }
+  LF.ImportError = ImportError;
+
+  function formatInt(n) {
+    return Math.round(n).toLocaleString('en-US');
+  }
+  function percent(w, total) {
+    return total > 0 ? (100 * w) / total : 0;
+  }
+  function formatPct(p) {
+    if (p === 0) return '0%';
+    if (p < 0.01) return '<0.01%';
+    if (p >= 99.995 && p < 100) return '99.99%';
+    return p.toFixed(2) + '%';
+  }
+  function truncate(s, n) {
+    s = String(s);
+    return s.length > n ? s.slice(0, n - 1) + '…' : s;
+  }
+  LF.formatInt = formatInt;
+  LF.percent = percent;
+  LF.formatPct = formatPct;
+
+  /* ------------------------------------------------------------------ *
+   * Symbols and annotations
+   * ------------------------------------------------------------------ */
+
+  // stackcollapse-perf.pl --kernel / --jit / --all append _[k], _[j], _[i] or _[w].
+  const ANNOTATION_RE = /_\[([kwij])\]$/;
+
+  // GCC/Clang clone and section suffixes: .isra.0, .constprop.3, .part.1, .cold, .llvm.123, ...
+  const COMPILER_SUFFIX_RE = /(\.(isra|constprop|part|cold|llvm|lto_priv|clone|localalias|unlikely|specialized)(\.[0-9]+)?)+$/;
+
+  function splitAnnotation(name) {
+    const m = ANNOTATION_RE.exec(name);
+    return m ? { base: name.slice(0, -4), ann: m[1] } : { base: name, ann: '' };
+  }
+  LF.splitAnnotation = splitAnnotation;
+
+  /* ------------------------------------------------------------------ *
+   * Profile model: one shared weighted call tree.
+   *
+   * Every node is one occurrence: a distinct root-to-frame path. Node ids
+   * are assigned so that a parent always has a smaller id than its children,
+   * which lets later passes walk the tree with plain loops.
+   * ------------------------------------------------------------------ */
+
+  function createProfile(format, fileName) {
+    const p = {
+      format, // 'folded' | 'svg'
+      fileName: fileName || '',
+      countName: 'samples',
+      nodes: [],
+      root: null,
+      total: 0,
+      maxDepth: 0,
+      warnings: [], // {level: 'error'|'warning'|'info', message, details: []}
+      stats: {},
+      symbolIndex: new Map(), // name -> [node]
+      searchIndex: [], // [{name, lower, nodes}]
+      hasKernelAnnotations: false,
+      arch: 'x86_64',
+      contextSummary: null,
+    };
+    p.root = addNode(p, null, 'all');
+    p.root.synthetic = true;
+    return p;
+  }
+
+  function addNode(p, parent, name) {
+    const node = {
+      id: p.nodes.length,
+      name,
+      parent,
+      depth: parent ? parent.depth + 1 : 0,
+      children: [],
+      total: 0,
+      self: 0,
+      c: null, // context record, see classifyContexts
+    };
+    p.nodes.push(node);
+    if (parent) parent.children.push(node);
+    return node;
+  }
+
+  function warn(p, level, message, details) {
+    p.warnings.push({ level, message, details: details || [] });
+  }
+
+  function finalizeProfile(p) {
+    let maxDepth = 0;
+    const index = new Map();
+    let annotated = false;
+    for (let i = 1; i < p.nodes.length; i++) {
+      const n = p.nodes[i];
+      if (n.depth > maxDepth) maxDepth = n.depth;
+      let list = index.get(n.name);
+      if (!list) {
+        list = [];
+        index.set(n.name, list);
+        if (!annotated && n.name.endsWith('_[k]')) annotated = true;
+      }
+      list.push(n);
+    }
+    p.maxDepth = maxDepth;
+    p.symbolIndex = index;
+    p.searchIndex = Array.from(index, ([name, nodes]) => ({ name, lower: name.toLowerCase(), nodes }));
+    p.hasKernelAnnotations = annotated;
+    p.total = p.root.total;
+    if (!Number.isSafeInteger(p.total)) {
+      warn(p, 'warning', 'Total weight exceeds 2^53; totals and percentages may be imprecise.');
+    }
+    p.stats.nodes = p.nodes.length - 1;
+    p.stats.symbols = index.size;
+    p.stats.maxDepth = maxDepth;
+    classifyContexts(p);
+    return p;
+  }
+
+  /** Root-to-node list of ancestors (excluding the synthetic root). */
+  function pathOf(node) {
+    const out = [];
+    for (let n = node; n && n.parent; n = n.parent) out.push(n);
+    return out.reverse();
+  }
+  LF.pathOf = pathOf;
+
+  /* ------------------------------------------------------------------ *
+   * Folded stacks
+   * ------------------------------------------------------------------ */
+
+  const CHILD_MAP_THRESHOLD = 8;
+
+  function findOrAddChild(p, node, name) {
+    if (node._m) {
+      let ch = node._m.get(name);
+      if (!ch) {
+        ch = addNode(p, node, name);
+        node._m.set(name, ch);
+      }
+      return ch;
+    }
+    const kids = node.children;
+    for (let i = 0; i < kids.length; i++) if (kids[i].name === name) return kids[i];
+    const ch = addNode(p, node, name);
+    if (kids.length >= CHILD_MAP_THRESHOLD) {
+      node._m = new Map();
+      for (const k of kids) node._m.set(k.name, k);
+    }
+    return ch;
+  }
+
+  function looksLikePerfScript(lines) {
+    let checked = 0;
+    let hits = 0;
+    for (let i = 0; i < lines.length && checked < 200; i++) {
+      const l = lines[i];
+      if (!l.trim()) continue;
+      checked++;
+      if (/^\s+[0-9a-f]{4,}\s+\S/i.test(l)) hits++;
+    }
+    return checked > 3 && hits / checked > 0.4;
+  }
+
+  function parseFolded(text, fileName) {
+    const p = createProfile('folded', fileName);
+    const lines = text.split('\n');
+    if (looksLikePerfScript(lines)) {
+      throw new ImportError(
+        'This looks like raw `perf script` output, not folded stacks.',
+        [],
+        'Fold it first: perf script | stackcollapse-perf.pl --kernel > out.folded'
+      );
+    }
+    const invalid = [];
+    let records = 0;
+    let duplicates = 0;
+    let numericTail = 0;
+    const root = p.root;
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i];
+      if (line.endsWith('\r')) line = line.slice(0, -1);
+      if (line.trim() === '') continue;
+      const lineNo = i + 1;
+      // Parse the weight from the end, so frame names may contain spaces.
+      const m = /^(.*?)\s+(\S+)\s*$/.exec(line);
+      if (!m) {
+        invalid.push({ line: lineNo, reason: 'missing weight (expected "frame;frame;… <count>")', text: line });
+        continue;
+      }
+      const stack = m[1];
+      const ws = m[2];
+      if (!/^\d+$/.test(ws)) {
+        const numeric = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(ws);
+        invalid.push({
+          line: lineNo,
+          reason: numeric
+            ? 'weight "' + ws + '" is not a positive integer'
+            : 'missing weight: last token "' + truncate(ws, 40) + '" is not a number',
+          text: line,
+        });
+        continue;
+      }
+      const w = Number(ws);
+      if (w === 0) {
+        invalid.push({ line: lineNo, reason: 'weight is 0 (weights must be positive)', text: line });
+        continue;
+      }
+      if (!Number.isSafeInteger(w)) {
+        invalid.push({ line: lineNo, reason: 'weight is larger than 2^53', text: line });
+        continue;
+      }
+      if (stack.trim() === '') {
+        invalid.push({ line: lineNo, reason: 'empty stack before the weight', text: line });
+        continue;
+      }
+      const frames = stack.split(';');
+      const empty = frames.indexOf('');
+      if (empty !== -1) {
+        invalid.push({ line: lineNo, reason: 'empty frame name at position ' + (empty + 1), text: line });
+        continue;
+      }
+      if (/\s\d+$/.test(stack)) numericTail++;
+      let node = root;
+      for (let f = 0; f < frames.length; f++) {
+        node = findOrAddChild(p, node, frames[f]);
+        node.total += w;
+      }
+      if (node.self > 0) duplicates++;
+      node.self += w;
+      root.total += w;
+      records++;
+    }
+    for (const n of p.nodes) n._m = undefined;
+
+    const details = invalid.map((e) => 'line ' + e.line + ': ' + e.reason + ' — ' + truncate(e.text, 120));
+    if (records === 0) {
+      if (invalid.length === 0) {
+        throw new ImportError('The file contains no stack records (only blank lines).');
+      }
+      throw new ImportError(
+        'No valid folded stack lines found (' + invalid.length + ' invalid line' + (invalid.length === 1 ? '' : 's') + ').',
+        details.slice(0, 50).concat(invalid.length > 50 ? ['… and ' + (invalid.length - 50) + ' more'] : []),
+        'Each line must be "frame1;frame2;…;leaf <positive integer weight>", root frame first.'
+      );
+    }
+    if (numericTail > records / 2) {
+      throw new ImportError(
+        'This looks like a differential folded file (two counts per line).',
+        [],
+        'Differential profiles are outside this release. Load one of the two profiles instead.'
+      );
+    }
+    if (invalid.length) {
+      warn(
+        p,
+        'warning',
+        invalid.length + ' invalid line' + (invalid.length === 1 ? ' was' : 's were') + ' not imported. Their weight is not included in the total.',
+        details.slice(0, 200).concat(invalid.length > 200 ? ['… and ' + (invalid.length - 200) + ' more'] : [])
+      );
+    }
+    if (numericTail) {
+      warn(p, 'warning', numericTail + ' line(s) have a number before the weight; it was kept as part of the leaf frame name.');
+    }
+    if (duplicates) {
+      warn(p, 'info', duplicates + ' duplicate stack line(s) were summed.');
+    }
+    p.stats.records = records;
+    p.stats.invalidLines = invalid.length;
+    p.stats.lines = lines.length;
+    finalizeProfile(p);
+    if (p.hasKernelAnnotations) {
+      warn(p, 'info', 'Kernel annotations (_[k]) found; they are kept in symbol names and used as execution-domain evidence.');
+    }
+    return p;
+  }
+  LF.parseFolded = parseFolded;
+
+  /* ------------------------------------------------------------------ *
+   * FlameGraph SVG (flamegraph.pl) reconstruction
+   * ------------------------------------------------------------------ */
+
+  // "name (1,234 samples, 12.34%)" — differential graphs append "; +1.23%".
+  const TITLE_RE = /^([\s\S]*) \(([0-9][0-9,]*) ([^()]*?), ([0-9]+(?:\.[0-9]+)?)%(?:; ([+-]?[0-9]+(?:\.[0-9]+)?)%)?\)$/;
+  const SAFE_COLOR_RE = /^(rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20})$/;
+
+  function parseTitle(raw) {
+    const m = TITLE_RE.exec(raw.trim());
+    if (!m) return null;
+    return {
+      name: m[1],
+      count: Number(m[2].replace(/,/g, '')),
+      countName: m[3],
+      pctStr: m[4],
+      pct: Number(m[4]),
+      delta: m[5] === undefined ? null : Number(m[5]),
+    };
+  }
+  LF.parseTitle = parseTitle;
+
+  function firstChildElement(el, localName) {
+    for (let c = el.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1 && c.localName === localName) return c;
+    }
+    return null;
+  }
+
+  function parseSvg(text, fileName, domParser) {
+    if (!domParser) throw new ImportError('SVG import needs a DOMParser (run it in a browser).');
+    let doc;
+    try {
+      // A detached XML document: nothing is rendered, no script runs, nothing loads.
+      doc = domParser.parseFromString(text, 'image/svg+xml');
+    } catch (e) {
+      throw new ImportError('Malformed XML: ' + e.message);
+    }
+    const perr = doc.getElementsByTagNameNS('*', 'parsererror');
+    if (!doc.documentElement || perr.length || doc.documentElement.localName === 'parsererror') {
+      const msg = perr.length ? perr[0].textContent.replace(/\s+/g, ' ').trim() : '';
+      throw new ImportError(
+        'Malformed XML: the SVG could not be parsed.',
+        msg ? [truncate(msg, 300)] : [],
+        'Check that the file is complete (not truncated) and is an SVG written by flamegraph.pl.'
+      );
+    }
+    const svg = doc.documentElement;
+    if (svg.localName !== 'svg') {
+      throw new ImportError('Not an SVG document: the root element is <' + svg.localName + '>.');
+    }
+
+    const p = createProfile('svg', fileName);
+
+    // Report (and ignore) active content. Nothing here is ever executed or mounted.
+    let scripts = 0;
+    let handlers = 0;
+    let externalRefs = 0;
+    const all = doc.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (el.localName === 'script') scripts++;
+      const attrs = el.attributes;
+      for (let a = 0; a < attrs.length; a++) {
+        const an = attrs[a].localName.toLowerCase();
+        if (an.startsWith('on')) handlers++;
+        else if (an === 'href' || an === 'src') {
+          const v = attrs[a].value.trim();
+          if (v && v[0] !== '#') externalRefs++;
+        }
+      }
+    }
+
+    const titles = doc.getElementsByTagNameNS('*', 'title');
+    const records = [];
+    const unparsed = [];
+    let badGeometry = 0;
+    let countName = null;
+    let differential = 0;
+    for (let i = 0; i < titles.length; i++) {
+      const t = titles[i];
+      const g = t.parentNode;
+      if (!g || g === svg) continue;
+      const rect = firstChildElement(g, 'rect');
+      if (!rect) continue;
+      const raw = t.textContent;
+      const parsed = parseTitle(raw);
+      if (!parsed) {
+        unparsed.push(truncate(raw.trim(), 120));
+        continue;
+      }
+      const x = parseFloat(rect.getAttribute('x'));
+      const y = parseFloat(rect.getAttribute('y'));
+      const w = parseFloat(rect.getAttribute('width'));
+      const h = parseFloat(rect.getAttribute('height'));
+      if (![x, y, w].every(Number.isFinite) || w < 0) {
+        badGeometry++;
+        continue;
+      }
+      if (countName === null) countName = parsed.countName;
+      if (parsed.delta !== null) differential++;
+      const fill = (rect.getAttribute('fill') || '').trim();
+      parsed.x = x;
+      parsed.y = y;
+      parsed.w = w;
+      parsed.h = Number.isFinite(h) ? h : 0;
+      parsed.fill = SAFE_COLOR_RE.test(fill) ? fill : null;
+      parsed.assigned = 0;
+      parsed.node = null;
+      records.push(parsed);
+    }
+    if (!records.length) {
+      throw new ImportError(
+        'No flame graph frames found in this SVG.',
+        unparsed.length ? ['Unrecognized frame titles, e.g.: ' + unparsed.slice(0, 3).join(' | ')] : [],
+        'LightFlame reads SVGs from flamegraph.pl, where each frame is <g><title>name (N samples, P%)</title><rect …/></g>.'
+      );
+    }
+    p.countName = countName || 'samples';
+    reconstruct(p, records);
+
+    if (unparsed.length) {
+      warn(p, 'warning', unparsed.length + ' frame title(s) did not match "name (N samples, P%)" and were not imported.', unparsed.slice(0, 50));
+    }
+    if (badGeometry) warn(p, 'warning', badGeometry + ' frame(s) had unusable rectangle geometry and were not imported.');
+    if (differential) {
+      warn(p, 'warning', 'Differential flame graph: delta percentages are ignored; weights are the counts in the titles.');
+    }
+    if (scripts || handlers || externalRefs) {
+      const parts = [];
+      if (scripts) parts.push(scripts + ' <script> element(s)');
+      if (handlers) parts.push(handlers + ' event-handler attribute(s)');
+      if (externalRefs) parts.push(externalRefs + ' link/resource reference(s)');
+      warn(p, 'info', 'Active SVG content ignored (never executed, mounted or followed): ' + parts.join(', ') + '.');
+    }
+    p.stats.svgFrames = records.length;
+    finalizeProfile(p);
+    return p;
+  }
+  LF.parseSvg = parseSvg;
+
+  /**
+   * Rebuild ancestry from frame geometry: depth from the row (y), parent from
+   * horizontal containment in the row next to the root. Rows are swept in
+   * x order, so this is O(n log n) and never compares every pair.
+   */
+  function reconstruct(p, records) {
+    const roots = records.filter((r) => r.name === 'all' && r.pctStr === '100');
+    if (!roots.length) {
+      throw new ImportError(
+        "Unsupported SVG layout: no root frame titled 'all (N samples, 100%)'.",
+        [],
+        'Only flame graphs generated by flamegraph.pl can be reconstructed reliably.'
+      );
+    }
+    roots.sort((a, b) => b.w - a.w);
+    const rootRec = roots[0];
+
+    // Row pitch = smallest gap between distinct row positions.
+    const ys = Array.from(new Set(records.map((r) => r.y))).sort((a, b) => a - b);
+    let pitch = Infinity;
+    for (let i = 1; i < ys.length; i++) {
+      const d = ys[i] - ys[i - 1];
+      if (d > 0.5 && d < pitch) pitch = d;
+    }
+    if (!Number.isFinite(pitch)) pitch = (rootRec.h || 15) + 1;
+
+    let above = 0;
+    let below = 0;
+    for (const r of records) {
+      if (r.y < rootRec.y - 0.5) above++;
+      else if (r.y > rootRec.y + 0.5) below++;
+    }
+    if (above && below) {
+      throw new ImportError('Unsupported SVG layout: frames appear on both sides of the root row.');
+    }
+    const inverted = below > 0; // icicle graph: depth grows downwards
+    const dir = inverted ? 1 : -1;
+    let misaligned = 0;
+    let maxDepth = 0;
+    for (const r of records) {
+      const dy = (r.y - rootRec.y) * dir;
+      const d = Math.round(dy / pitch);
+      if (Math.abs(dy - d * pitch) > Math.max(0.6, pitch * 0.15)) misaligned++;
+      r.depth = d;
+      if (d > maxDepth) maxDepth = d;
+    }
+    if (misaligned) {
+      throw new ImportError(
+        'Unsupported SVG layout: ' + misaligned + ' frame(s) are not aligned to frame rows (row pitch ' + pitch.toFixed(1) + ' px).'
+      );
+    }
+
+    const rows = Array.from({ length: maxDepth + 1 }, () => []);
+    for (const r of records) if (r !== rootRec) rows[r.depth].push(r);
+    for (const row of rows) row.sort((a, b) => a.x - b.x || b.w - a.w);
+
+    rootRec.node = p.root;
+    p.root.total = rootRec.count;
+    p.root.svg = { x: rootRec.x, y: rootRec.y, w: rootRec.w, fill: rootRec.fill };
+    p.root.synthetic = true;
+
+    const EPS = 0.06; // flamegraph.pl rounds coordinates to 0.1 px
+    const unattached = [];
+    const merged = [];
+    const ambiguous = [];
+    const approximate = [];
+    let prev = [rootRec];
+    for (const r of rows[0]) unattached.push(r); // extra frames on the root row
+    for (let d = 1; d <= maxDepth; d++) {
+      const parents = prev;
+      const placed = [];
+      let j = 0;
+      for (const c of rows[d]) {
+        const cl = c.x;
+        const cr = c.x + c.w;
+        while (j < parents.length && parents[j].x + parents[j].w < cl - EPS) j++;
+        const cands = [];
+        for (let k = j; k < parents.length && parents[k].x <= cl + EPS; k++) {
+          const pr = parents[k];
+          if (cr <= pr.x + pr.w + EPS) cands.push(pr);
+        }
+        let chosen = null;
+        let isAmbiguous = false;
+        let isApprox = false;
+        if (cands.length === 1) {
+          chosen = cands[0];
+        } else if (cands.length > 1) {
+          // Rounding can put a child on the boundary of two siblings. Prefer the
+          // parent that overlaps most and still has room for the child's count.
+          const scored = cands.map((pr) => ({
+            pr,
+            ov: Math.min(cr, pr.x + pr.w) - Math.max(cl, pr.x),
+            cap: pr.count - pr.assigned,
+          }));
+          const fits = scored.filter((s) => s.cap >= c.count);
+          const pool = fits.length ? fits : scored;
+          pool.sort((a, b) => b.ov - a.ov || b.cap - a.cap);
+          chosen = pool[0].pr;
+          if (pool.length > 1 && pool[0].ov - pool[1].ov <= EPS) isAmbiguous = true;
+        } else {
+          let best = null;
+          let bestOv = 0;
+          for (let k = Math.max(0, j - 1); k < parents.length && parents[k].x <= cr + EPS; k++) {
+            const pr = parents[k];
+            const ov = Math.min(cr, pr.x + pr.w) - Math.max(cl, pr.x);
+            if (ov > bestOv) {
+              bestOv = ov;
+              best = pr;
+            }
+          }
+          if (best && bestOv >= c.w * 0.5) {
+            chosen = best;
+            isApprox = true;
+          }
+        }
+        if (!chosen) {
+          unattached.push(c);
+          continue;
+        }
+        chosen.assigned += c.count;
+        // flamegraph.pl can split one call path into two sibling frames when
+        // another sibling sorts between its stack lines (e.g. "f 1" < "f.part.0;x"
+        // < "f;y"). Identical paths are merged back into one occurrence.
+        const parentNode = chosen.node;
+        if (!parentNode._byName) parentNode._byName = new Map();
+        let node = parentNode._byName.get(c.name);
+        if (node) {
+          node.total += c.count;
+          node.mergedFrames = (node.mergedFrames || 1) + 1;
+          merged.push(c);
+        } else {
+          node = addNode(p, parentNode, c.name);
+          parentNode._byName.set(c.name, node);
+          node.total = c.count;
+          node.svg = { x: c.x, y: c.y, w: c.w, fill: c.fill };
+        }
+        if (isAmbiguous) {
+          node.ambiguousParent = true;
+          ambiguous.push(c);
+        }
+        if (isApprox) {
+          node.approximateParent = true;
+          approximate.push(c);
+        }
+        c.node = node;
+        placed.push(c);
+      }
+      prev = placed;
+    }
+
+    for (const n of p.nodes) n._byName = undefined;
+
+    // Self / unresolved = parent count minus its visible children.
+    let inconsistent = 0;
+    let unresolvedWeight = 0;
+    const inconsistentDetails = [];
+    for (const n of p.nodes) {
+      let sum = 0;
+      for (const ch of n.children) sum += ch.total;
+      const rest = n.total - sum;
+      if (rest < 0) {
+        n.self = 0;
+        n.inconsistent = -rest;
+        inconsistent++;
+        if (inconsistentDetails.length < 50) {
+          inconsistentDetails.push(n.name + ': children total ' + formatInt(sum) + ' > frame ' + formatInt(n.total));
+        }
+      } else {
+        n.self = rest;
+        if (n.children.length && rest > 0) unresolvedWeight += rest;
+      }
+    }
+
+    // Consistency checks against the title percentages and widths.
+    let pctMismatch = 0;
+    let widthMismatch = 0;
+    for (const r of records) {
+      if (r === rootRec) continue;
+      if (Math.abs(r.pct - percent(r.count, rootRec.count)) > 0.0051) pctMismatch++;
+      const expectW = (r.count / rootRec.count) * rootRec.w;
+      if (Math.abs(r.w - expectW) > 0.15 + rootRec.w * 0.001) widthMismatch++;
+    }
+
+    p.stats.inverted = inverted;
+    p.stats.rowPitch = pitch;
+    p.stats.ambiguousParents = ambiguous.length;
+    p.stats.approximateParents = approximate.length;
+    p.stats.unattached = unattached.length;
+    p.stats.mergedFrames = merged.length;
+    p.stats.inconsistent = inconsistent;
+    p.stats.unresolvedWeight = unresolvedWeight;
+
+    if (inverted) warn(p, 'info', 'Icicle layout detected (root at the top); ancestry was reconstructed top-down.');
+    if (merged.length) {
+      warn(
+        p,
+        'info',
+        merged.length + ' sibling frame(s) repeated the same function under the same parent (a flamegraph.pl sort-order artifact) and were merged into one path.',
+        merged.slice(0, 50).map((c) => c.name + ' (' + formatInt(c.count) + ') at depth ' + c.depth)
+      );
+    }
+    if (ambiguous.length) {
+      warn(
+        p,
+        'warning',
+        ambiguous.length + ' frame(s) had more than one plausible parent after coordinate rounding; each was assigned to the parent with room for its count.',
+        ambiguous.slice(0, 50).map((c) => c.name + ' (' + formatInt(c.count) + ') at x=' + c.x + ', depth ' + c.depth)
+      );
+    }
+    if (approximate.length) {
+      warn(
+        p,
+        'warning',
+        approximate.length + ' frame(s) were not fully inside any parent and were attached to the parent they overlap most.',
+        approximate.slice(0, 50).map((c) => c.name + ' at x=' + c.x + ', depth ' + c.depth)
+      );
+    }
+    if (unattached.length) {
+      let w = 0;
+      for (const c of unattached) w += c.count;
+      warn(
+        p,
+        'warning',
+        unattached.length + ' frame(s) (title weight ' + formatInt(w) + ', descendants included) could not be placed under any parent and are not in the tree.',
+        unattached.slice(0, 50).map((c) => c.name + ' (' + formatInt(c.count) + ') at x=' + c.x + ', depth ' + c.depth)
+      );
+    }
+    if (inconsistent) {
+      warn(
+        p,
+        'warning',
+        inconsistent + ' frame(s) have visible children whose counts exceed their own; their Self / unresolved is shown as 0 and flagged.',
+        inconsistentDetails
+      );
+    }
+    if (pctMismatch) warn(p, 'warning', pctMismatch + ' frame title percentage(s) disagree with count / root total.');
+    if (widthMismatch) warn(p, 'info', widthMismatch + ' frame width(s) differ from count / root total by more than rounding; title counts were used.');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Import entry points
+   * ------------------------------------------------------------------ */
+
+  function extensionOf(name) {
+    const m = /\.([A-Za-z0-9]+)$/.exec(name || '');
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  /** Import raw bytes: checks binary signatures before decoding as UTF-8. */
+  function importBytes(fileName, bytes, env) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (u8.length === 0) throw new ImportError('The file is empty (0 bytes).', [], 'Choose a FlameGraph .svg or a .folded file.');
+    const head = String.fromCharCode.apply(null, Array.from(u8.subarray(0, 8)));
+    if (head === 'PERFILE2' || head.startsWith('PERFFILE')) {
+      throw new ImportError(
+        'This is a binary perf.data file, which this release does not decode.',
+        [],
+        'Convert it: perf script -i perf.data | stackcollapse-perf.pl --kernel > out.folded'
+      );
+    }
+    if (u8[0] === 0x1f && u8[1] === 0x8b) {
+      throw new ImportError('This file is gzip-compressed.', [], 'Decompress it first (gunzip) and open the .svg or .folded file.');
+    }
+    const sample = u8.subarray(0, Math.min(u8.length, 8192));
+    if (sample.indexOf(0) !== -1) {
+      throw new ImportError('This looks like a binary file, not an SVG or folded text file.');
+    }
+    const text = new TextDecoder('utf-8').decode(u8);
+    return importText(fileName, text, env);
+  }
+
+  function importText(fileName, text, env) {
+    env = env || {};
+    if (text.length === 0) throw new ImportError('The file is empty (0 bytes).', [], 'Choose a FlameGraph .svg or a .folded file.');
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    if (text.trim() === '') throw new ImportError('The file contains only whitespace.');
+    const ext = extensionOf(fileName);
+    const isXml = /^\s*</.test(text);
+    if (ext === 'svg' || isXml) {
+      if (!isXml) throw new ImportError('The file has an .svg extension but does not contain XML.');
+      if (/^\s*(<!doctype html|<html)/i.test(text)) {
+        throw new ImportError('HTML flame graphs are not supported.', [], 'Open the original flamegraph.pl SVG or the folded stacks instead.');
+      }
+      return parseSvg(text, fileName, env.domParser);
+    }
+    if (ext === 'json' || /^\s*\{/.test(text)) {
+      throw new ImportError(
+        'JSON profiles are not supported.',
+        [],
+        'Use a FlameGraph SVG or folded stacks (perf script | stackcollapse-perf.pl).'
+      );
+    }
+    return parseFolded(text, fileName);
+  }
+  LF.importBytes = importBytes;
+  LF.importText = importText;
+
+  /* ------------------------------------------------------------------ *
+   * Execution contexts
+   * ------------------------------------------------------------------ */
+
+  const CONTEXTS = {
+    user: { key: 'user', label: 'User space', color: '#60A5FA' },
+    syscall: { key: 'syscall', label: 'System call', color: '#4ADE80' },
+    hardirq: { key: 'hardirq', label: 'HardIRQ', color: '#F87171' },
+    softirq: { key: 'softirq', label: 'SoftIRQ', color: '#FB923C' },
+    kernel: { key: 'kernel', label: 'Other kernel', color: '#C084FC' },
+    unknown: { key: 'unknown', label: 'Unknown', color: '#94A3B8' },
+  };
+  const CONTEXT_ORDER = ['user', 'syscall', 'hardirq', 'softirq', 'kernel', 'unknown'];
+  const KERNEL_CTX = new Set(['syscall', 'hardirq', 'softirq', 'kernel']);
+  LF.CONTEXTS = CONTEXTS;
+  LF.CONTEXT_ORDER = CONTEXT_ORDER;
+
+  /*
+   * Rules are grouped so that architecture-specific names stay separate from
+   * generic kernel names. A rule set is {exact: [...], prefix: [...]}.
+   */
+  const RULES = {
+    generic: {
+      softirqEntry: { exact: ['handle_softirqs', '__do_softirq', 'do_softirq', 'do_softirq_own_stack'] },
+      softirqHandler: {
+        exact: [
+          'net_rx_action', 'net_tx_action', 'tasklet_action', 'tasklet_hi_action', 'tasklet_action_common',
+          'run_timer_softirq', 'hrtimer_run_softirq', 'rcu_core_si', 'blk_done_softirq', 'irq_poll_softirq',
+          'run_rebalance_domains', 'sched_balance_softirq',
+        ],
+      },
+      hardirqCore: {
+        exact: [
+          '__handle_irq_event_percpu', 'handle_irq_event_percpu', 'handle_irq_event', 'handle_edge_irq',
+          'handle_fasteoi_irq', 'handle_level_irq', 'handle_simple_irq', 'handle_percpu_irq',
+          'handle_percpu_devid_irq', 'generic_handle_irq', 'generic_handle_domain_irq', 'generic_handle_irq_desc',
+        ],
+      },
+      irqExit: { exact: ['irq_exit_rcu', '__irq_exit_rcu', 'irq_exit', 'invoke_softirq'] },
+      entryExit: {
+        exact: ['irqentry_exit', 'irqentry_exit_to_user_mode', 'irqentry_exit_cond_resched', 'raw_irqentry_exit_cond_resched'],
+      },
+      syscallExit: {
+        exact: [
+          'syscall_exit_to_user_mode', 'syscall_exit_work', '__syscall_exit_to_user_mode_work',
+          'exit_to_user_mode_loop', 'exit_to_user_mode_prepare', 'arch_do_signal_or_restart',
+        ],
+      },
+      threadedIrq: { exact: ['irq_thread'] },
+      kthread: {
+        exact: [
+          'kthread', 'kthreadd', 'worker_thread', 'process_one_work', 'rescuer_thread', 'smpboot_thread_fn',
+          'run_ksoftirqd', 'kthread_worker_fn', 'io_wq_worker', 'io_sq_thread',
+        ],
+      },
+      idle: { exact: ['start_kernel', 'rest_init', 'cpu_startup_entry', 'do_idle'] },
+    },
+    x86_64: {
+      // Entry from user mode: proves the caller frames ran in user space.
+      syscallEntry: {
+        exact: [
+          'entry_SYSCALL_64', 'entry_SYSCALL_64_after_hwframe', 'entry_SYSCALL_64_safe_stack',
+          'entry_SYSCALL_compat', 'entry_SYSCALL_compat_after_hwframe', 'entry_SYSCALL_compat_safe_stack',
+          'entry_SYSENTER_compat', 'entry_SYSENTER_compat_after_hwframe', 'entry_INT80_compat', 'asm_int80_emulation',
+        ],
+      },
+      syscall: {
+        exact: [
+          'do_syscall_64', 'x64_sys_call', 'ia32_sys_call', 'x32_sys_call', 'do_fast_syscall_32',
+          '__do_fast_syscall_32', 'do_int80_syscall_32', 'do_int80_emulation', 'int80_emulation', 'do_SYSENTER_32',
+          // Return-to-user trampolines used only by the syscall path.
+          'syscall_return_via_sysret', 'entry_SYSRETQ_unsafe_stack', 'entry_SYSRETQ_end',
+        ],
+        prefix: ['__x64_sys_', '__ia32_sys_', '__ia32_compat_sys_', '__x32_compat_sys_', '__se_sys_', '__do_sys_'],
+      },
+      hardirqEntry: {
+        exact: [
+          'asm_common_interrupt', 'common_interrupt', '__common_interrupt', 'irq_entries_start',
+          'spurious_entries_start', 'asm_spurious_interrupt', 'spurious_interrupt',
+        ],
+        prefix: ['asm_sysvec_', 'sysvec_', '__sysvec_'],
+      },
+      nmi: { exact: ['asm_exc_nmi', 'exc_nmi', 'default_do_nmi', 'nmi_handle', 'asm_exc_nmi_kernel_stack'] },
+      exception: {
+        exact: ['exc_page_fault', 'exc_int3', 'exc_debug', 'exc_invalid_op', 'exc_general_protection', 'exc_device_not_available'],
+        prefix: ['asm_exc_'],
+      },
+      idle: {
+        exact: [
+          'common_startup_64', 'secondary_startup_64', 'secondary_startup_64_no_verify', 'start_secondary',
+          'x86_64_start_kernel', 'x86_64_start_reservations',
+        ],
+      },
+    },
+  };
+  // Entry symbols of architectures without rules yet; only used to warn.
+  const FOREIGN_ARCH_SYMBOLS = {
+    arm64: ['el0t_64_sync', 'el0t_64_irq', 'el1h_64_irq', 'el0_svc', 'do_el0_svc', 'el0_svc_common', 'invoke_syscall', 'gic_handle_irq'],
+  };
+  LF.RULES = RULES;
+
+  const USER_NAMES = new Set([
+    '_start', '__libc_start_main', '__libc_start_main_impl', '__libc_start_call_main', 'main', 'start_thread',
+    '__clone', '__clone3', '__clone_internal', '_dl_start', '_dl_start_user', '_dl_runtime_resolve_xsavec',
+  ]);
+  const USER_PREFIXES = ['__GI_', '__libc_', '_IO_', '__pthread_', 'pthread_', '_dl_'];
+
+  function makeMatcher(spec) {
+    const exact = new Set((spec && spec.exact) || []);
+    const prefix = (spec && spec.prefix) || [];
+    return (base) => {
+      if (exact.has(base)) return true;
+      for (let i = 0; i < prefix.length; i++) if (base.startsWith(prefix[i])) return true;
+      return false;
+    };
+  }
+
+  function buildMatchers(arch) {
+    const a = RULES[arch] || {};
+    const g = RULES.generic;
+    return {
+      syscallEntry: makeMatcher(a.syscallEntry),
+      syscall: makeMatcher(a.syscall),
+      nmi: makeMatcher(a.nmi),
+      hardirqEntry: makeMatcher(a.hardirqEntry),
+      hardirqCore: makeMatcher(g.hardirqCore),
+      softirqEntry: makeMatcher(g.softirqEntry),
+      softirqHandler: makeMatcher(g.softirqHandler),
+      exception: makeMatcher(a.exception),
+      entryExit: makeMatcher(g.entryExit),
+      irqExit: makeMatcher(g.irqExit),
+      syscallExit: makeMatcher(g.syscallExit),
+      threadedIrq: makeMatcher(g.threadedIrq),
+      kthread: makeMatcher(g.kthread),
+      idle: (b) => makeMatcher(g.idle)(b) || makeMatcher(a.idle)(b),
+    };
+  }
+
+  function userEvidence(base, ann) {
+    if (ann === 'j') return 'JIT frame (_[j] annotation)';
+    const mod = /^\[(.+)\]$/.exec(base);
+    if (mod) {
+      const m = mod[1];
+      if (/\.so(\.|$)/.test(m) || m === 'vdso' || m === 'vsyscall') return 'Unresolved frame in user-space module [' + m + ']';
+      return null; // [unknown], [kernel.kallsyms], or an ambiguous module name
+    }
+    if (USER_NAMES.has(base)) return 'Known user-space symbol (' + base + ')';
+    for (const pre of USER_PREFIXES) if (base.startsWith(pre)) return 'glibc / pthread symbol (' + base + ')';
+    if (base.includes('::')) return 'C++/Rust demangled symbol';
+    if (/@(plt|@?GLIBC)/.test(base)) return 'PLT or versioned user-space symbol';
+    return null;
+  }
+
+  function frameKind(name, M) {
+    const split = splitAnnotation(name);
+    const ann = split.ann;
+    // Rules match the name without compiler clone suffixes (net_rx_action.isra.0).
+    const base = split.base.replace(COMPILER_SUFFIX_RE, '');
+    const k = { base, ann, rule: null, why: '', user: null, kernelish: false };
+    if (M.syscallEntry(base)) { k.rule = 'syscallEntry'; k.why = 'x86-64 syscall entry (' + base + ')'; }
+    else if (M.syscall(base)) { k.rule = 'syscall'; k.why = 'Syscall dispatch (' + base + ')'; }
+    else if (M.nmi(base)) { k.rule = 'nmi'; k.why = 'NMI entry (' + base + ')'; }
+    else if (M.hardirqEntry(base)) { k.rule = 'hardirqEntry'; k.why = 'x86-64 interrupt entry (' + base + ')'; }
+    else if (M.hardirqCore(base)) { k.rule = 'hardirqCore'; k.why = 'IRQ handler core (' + base + ')'; }
+    else if (M.softirqEntry(base)) { k.rule = 'softirq'; k.why = 'SoftIRQ processing (' + base + ')'; }
+    else if (M.softirqHandler(base)) { k.rule = 'softirq'; k.why = 'Known SoftIRQ handler (' + base + ')'; }
+    else if (M.exception(base)) { k.rule = 'exception'; k.why = 'x86-64 exception entry (' + base + ')'; }
+    else if (M.entryExit(base)) { k.rule = 'entryExit'; k.why = 'Interrupt exit path (' + base + ')'; }
+    else if (M.irqExit(base)) { k.rule = 'irqExit'; k.why = 'Interrupt exit wrapper (' + base + ')'; }
+    else if (M.syscallExit(base)) { k.rule = 'syscallExit'; k.why = 'Return-to-user wrapper (' + base + ')'; }
+    else if (M.threadedIrq(base)) { k.rule = 'threadedIrq'; k.why = 'Threaded IRQ handler (' + base + ' runs in process context, not HardIRQ)'; }
+    else if (M.kthread(base)) { k.rule = 'kthread'; k.why = 'Kernel thread (' + base + ')'; }
+    else if (M.idle(base)) { k.rule = 'idle'; k.why = 'Idle / boot path (' + base + ')'; }
+    k.kernelish = k.rule !== null || ann === 'k';
+    if (!k.kernelish) k.user = userEvidence(base, ann);
+    return k;
+  }
+  LF.frameKind = (name, arch) => frameKind(name, buildMatchers(arch || 'x86_64'));
+
+  function ctxLabel(key) {
+    return CONTEXTS[key].label;
+  }
+
+  /*
+   * Decide the context of one occurrence from its parent's context P.
+   * Context records are shared by inheriting descendants; `from` is the id of
+   * the frame whose rule set the context.
+   */
+  function decide(node, P, k, via) {
+    const mk = (ctx, kind, rule, extra) => Object.assign({ ctx, kind, rule, from: node.id }, extra || {});
+    const inKernel = KERNEL_CTX.has(P.ctx);
+    switch (k.rule) {
+      case 'syscallEntry':
+      case 'syscall':
+        if (P.ctx === 'hardirq' || P.ctx === 'softirq') {
+          return mk('unknown', 'conflict', 'Conflicting evidence: ' + k.why + ' inside ' + ctxLabel(P.ctx));
+        }
+        if (P.ctx === 'syscall') return P;
+        return mk('syscall', 'rule', k.why);
+      case 'hardirqEntry':
+      case 'nmi':
+        if (P.ctx === 'hardirq' && P.entryChain) return P;
+        return mk('hardirq', 'rule', k.why, { interrupted: P, entryChain: true });
+      case 'hardirqCore':
+        if (P.threaded) return P; // threaded IRQs run in process context
+        if (P.ctx === 'hardirq') return P;
+        return mk('hardirq', 'rule', k.why, { interrupted: P });
+      case 'softirq':
+        if (P.ctx === 'softirq') return P;
+        return mk('softirq', 'rule', k.why, { interrupted: P });
+      case 'exception':
+        if (inKernel) return P; // a fault inside kernel work keeps that context
+        return mk('kernel', 'rule', k.why + ' from ' + (P.ctx === 'user' ? 'user space' : 'an unknown context'), {
+          interrupted: P,
+          exception: true,
+        });
+      case 'entryExit':
+        if ((P.ctx === 'hardirq' || P.exception) && P.interrupted) {
+          const I = P.interrupted;
+          if (KERNEL_CTX.has(I.ctx)) {
+            return Object.assign({}, I, {
+              kind: 'rule',
+              rule: k.why + ': returns to the interrupted ' + ctxLabel(I.ctx) + ' context',
+              from: node.id,
+            });
+          }
+          return mk('kernel', 'rule', k.why + ': exit work, not part of the handler');
+        }
+        return P;
+      case 'irqExit':
+      case 'syscallExit':
+        return P;
+      case 'threadedIrq':
+        if (P.ctx === 'unknown' || P.ctx === 'kernel') return mk('kernel', 'rule', k.why, { threaded: true });
+        return P;
+      case 'kthread':
+      case 'idle':
+        if (P.ctx === 'kernel') return P;
+        if (P.ctx === 'unknown') return mk('kernel', 'rule', k.why);
+        if (P.ctx === 'user') return mk('unknown', 'conflict', 'Conflicting evidence: ' + k.why + ' below a user-space frame');
+        return P;
+      default:
+        break;
+    }
+    if (k.ann === 'k') {
+      if (inKernel) return P;
+      if (P.ctx === 'unknown' && P.domain === 'kernel') return P;
+      if (P.ctx === 'user') {
+        return mk('unknown', 'incomplete', 'Incomplete stack: kernel frame (_[k]) directly below a user-space frame, with no entry frame recorded', {
+          domain: 'kernel',
+        });
+      }
+      return mk('unknown', 'annotation', 'Kernel frame (_[k]): execution domain is kernel, but no entry boundary establishes the context', {
+        domain: 'kernel',
+      });
+    }
+    const why = k.user || (via && node.depth >= 2 ? 'Caller of syscall entry ' + via : null);
+    if (why) {
+      if (inKernel) return mk('unknown', 'conflict', 'Conflicting evidence: ' + why + ' below ' + ctxLabel(P.ctx) + ' frames');
+      // Own evidence is reported even when the parent is already user space.
+      return mk('user', 'inferred', why);
+    }
+    return P;
+  }
+
+  function classifyContexts(p) {
+    const M = buildMatchers(p.arch);
+    const kinds = new Map();
+    const kindOf = (name) => {
+      let k = kinds.get(name);
+      if (!k) {
+        k = frameKind(name, M);
+        kinds.set(name, k);
+      }
+      return k;
+    };
+    const nodes = p.nodes;
+    const n = nodes.length;
+
+    // Pass 1 (bottom-up): a frame that reaches a syscall entry through
+    // non-kernel frames ran in user mode.
+    const via = new Array(n).fill(null);
+    for (let i = n - 1; i >= 1; i--) {
+      const node = nodes[i];
+      const k = kindOf(node.name);
+      let v = null;
+      if (k.rule === 'syscallEntry') v = node.name;
+      else if (via[i] && !k.kernelish) v = via[i];
+      if (v && !via[node.parent.id]) via[node.parent.id] = v;
+    }
+
+    // Pass 2 (top-down): carry contexts into descendants. Siblings each start
+    // from the parent's record, so leaving a branch restores the parent context.
+    p.root.c = { ctx: 'unknown', kind: 'synthetic', rule: 'Synthetic root (all samples)', from: 0 };
+    for (let i = 1; i < n; i++) {
+      const node = nodes[i];
+      const k = kindOf(node.name);
+      if (node.depth === 1) {
+        // The first folded frame is the process name (comm) for perf profiles.
+        const isRule = k.rule === 'softirq' || k.rule === 'syscall' || k.rule === 'syscallEntry' || k.rule === 'hardirqEntry' || k.rule === 'hardirqCore' || k.rule === 'nmi';
+        node.c = isRule
+          ? decide(node, p.root.c, k, null)
+          : { ctx: 'unknown', kind: 'root', rule: 'Process (comm) root: contexts below it vary', from: node.id };
+        continue;
+      }
+      node.c = decide(node, node.parent.c, k, via[i]);
+      // Mark the first frame of an interrupt/exception entry chain: its parent
+      // was interrupted there, it did not call it.
+      const pr = kindOf(node.parent.name).rule;
+      if ((k.rule === 'hardirqEntry' || k.rule === 'nmi') && pr !== 'hardirqEntry' && pr !== 'nmi') {
+        node.edge = 'interrupt';
+      } else if (k.rule === 'exception' && pr !== 'exception') {
+        node.edge = 'exception';
+      }
+    }
+
+    // Weight per context, measured where samples end (self).
+    const summary = {};
+    for (const key of CONTEXT_ORDER) summary[key] = 0;
+    for (let i = 1; i < n; i++) summary[nodes[i].c.ctx] += nodes[i].self;
+    p.contextSummary = summary;
+
+    for (const arch of Object.keys(FOREIGN_ARCH_SYMBOLS)) {
+      const hits = FOREIGN_ARCH_SYMBOLS[arch].filter((s) => p.symbolIndex.has(s) || p.symbolIndex.has(s + '_[k]'));
+      if (hits.length) {
+        warn(p, 'warning', 'Entry symbols for ' + arch + ' were found (' + hits.slice(0, 3).join(', ') + '). Only x86-64 context rules are implemented, so those paths may show as Unknown.');
+      }
+    }
+  }
+  LF.classifyContexts = classifyContexts;
+
+  /** Human-readable explanation of a node's context. */
+  function describeContext(p, node) {
+    const c = node.c;
+    const label = CONTEXTS[c.ctx].label;
+    let how;
+    if (c.from === node.id) {
+      if (c.kind === 'rule') how = 'Rule: ' + c.rule;
+      else if (c.kind === 'inferred') how = 'Inferred: ' + c.rule;
+      else how = c.rule;
+    } else if (c.kind === 'root' || c.kind === 'synthetic') {
+      how = 'No context evidence on the path from the process root (' + p.nodes[c.from].name + ') to this frame.';
+    } else {
+      const src = p.nodes[c.from];
+      const up = node.depth - src.depth;
+      how = 'Inherited from ' + src.name + ' (' + up + ' frame' + (up === 1 ? '' : 's') + ' up): ' + c.rule;
+    }
+    return { key: c.ctx, label, how, inferred: c.from !== node.id || c.kind !== 'rule', domain: c.domain || null };
+  }
+  LF.describeContext = describeContext;
+
+  /* ------------------------------------------------------------------ *
+   * Search
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Case-insensitive substring search over every stored symbol, or exact
+   * symbol match (also matching the name without its _[k]-style annotation).
+   * Each result is one distinct root-to-match path (a tree node), so
+   * identical prefixes are already combined. Coverage counts each sample
+   * once: only outermost matches on a stack contribute.
+   */
+  function search(p, query, opts) {
+    opts = opts || {};
+    const q = String(query || '').trim();
+    if (!q) return null;
+    const exact = !!opts.exact;
+    const ql = q.toLowerCase();
+    const matchedSymbols = [];
+    const mark = new Uint8Array(p.nodes.length);
+    const results = [];
+    for (const entry of p.searchIndex) {
+      const ok = exact ? entry.name === q || splitAnnotation(entry.name).base === q : entry.lower.includes(ql);
+      if (!ok) continue;
+      matchedSymbols.push(entry.name);
+      for (const node of entry.nodes) {
+        mark[node.id] = 1;
+        results.push(node);
+      }
+    }
+    results.sort((a, b) => b.total - a.total || a.depth - b.depth || a.id - b.id);
+    // Ancestor-matched flags in one pass (parents precede children by id).
+    const nested = new Uint8Array(p.nodes.length);
+    let coverage = 0;
+    let outermost = 0;
+    for (let i = 1; i < p.nodes.length; i++) {
+      const node = p.nodes[i];
+      const par = node.parent;
+      nested[i] = par.id !== 0 && (nested[par.id] || mark[par.id]) ? 1 : 0;
+      if (mark[i] && !nested[i]) {
+        coverage += node.total;
+        outermost++;
+      }
+    }
+    return {
+      query: q,
+      exact,
+      results,
+      mark,
+      nested,
+      matchedSymbols,
+      coverage,
+      coveragePct: percent(coverage, p.total),
+      outermost,
+    };
+  }
+  LF.search = search;
+
+  /* ------------------------------------------------------------------ *
+   * Sandwich aggregation
+   * ------------------------------------------------------------------ */
+
+  function trieNode(name, parent) {
+    return {
+      name,
+      parent,
+      depth: parent ? parent.depth + 1 : 0,
+      children: [],
+      _m: new Map(),
+      total: 0,
+      self: 0,
+      ctxW: {},
+      interruptW: 0,
+      sources: 0,
+    };
+  }
+  function trieChild(t, name) {
+    let c = t._m.get(name);
+    if (!c) {
+      c = trieNode(name, t);
+      t._m.set(name, c);
+      t.children.push(c);
+    }
+    return c;
+  }
+  function addCtx(t, ctx, w) {
+    t.ctxW[ctx] = (t.ctxW[ctx] || 0) + w;
+  }
+  function sealTrie(root) {
+    let maxDepth = 0;
+    const stack = [root];
+    let count = 0;
+    while (stack.length) {
+      const t = stack.pop();
+      count++;
+      t._m = undefined;
+      if (t.depth > maxDepth) maxDepth = t.depth;
+      t.children.sort((a, b) => b.total - a.total || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const c of t.children) stack.push(c);
+    }
+    return { maxDepth, count };
+  }
+
+  /**
+   * Aggregate every occurrence of `symbol` (exact stored name). With the
+   * outermost-match rule each stack's weight enters the center once; deeper
+   * recursive calls stay visible on the callee side.
+   */
+  function aggregate(p, symbol) {
+    const occ = p.symbolIndex.get(symbol) || [];
+    const outer = [];
+    const inner = [];
+    for (const o of occ) {
+      let nestedIn = false;
+      for (let a = o.parent; a; a = a.parent) {
+        if (a.name === symbol && a.id !== 0) {
+          nestedIn = true;
+          break;
+        }
+      }
+      (nestedIn ? inner : outer).push(o);
+    }
+    outer.sort((a, b) => b.total - a.total || a.id - b.id);
+    inner.sort((a, b) => b.total - a.total || a.id - b.id);
+
+    const callers = trieNode(symbol, null);
+    const callees = trieNode(symbol, null);
+    const ctxW = {};
+    let total = 0;
+    let self = 0;
+    for (const o of outer) {
+      total += o.total;
+      self += o.self;
+      ctxW[o.c.ctx] = (ctxW[o.c.ctx] || 0) + o.total;
+
+      // Callers: walk up, immediate caller first.
+      let t = callers;
+      let below = o;
+      for (let a = o.parent; a && a.depth >= 1; a = a.parent) {
+        t = trieChild(t, a.name);
+        t.total += o.total;
+        t.sources++;
+        addCtx(t, a.c.ctx, o.total);
+        if (below.edge === 'interrupt' || below.edge === 'exception') t.interruptW += o.total;
+        below = a;
+      }
+
+      // Callees: merge the occurrence's subtree.
+      const stack = [callees, o];
+      while (stack.length) {
+        const src = stack.pop();
+        const dst = stack.pop();
+        if (dst !== callees) dst.self += src.self;
+        for (const ch of src.children) {
+          const tc = trieChild(dst, ch.name);
+          tc.total += ch.total;
+          tc.sources++;
+          addCtx(tc, ch.c.ctx, ch.total);
+          if (ch.edge === 'interrupt' || ch.edge === 'exception') tc.interruptW += ch.total;
+          stack.push(tc, ch);
+        }
+      }
+    }
+    callers.total = callees.total = total;
+    callers.self = callees.self = self;
+    callers.ctxW = callees.ctxW = ctxW;
+    const cs = sealTrie(callers);
+    const ce = sealTrie(callees);
+    return {
+      symbol,
+      total,
+      self,
+      pct: percent(total, p.total),
+      ctxW,
+      mixed: Object.keys(ctxW).length > 1,
+      occurrences: outer,
+      nestedOccurrences: inner,
+      callers,
+      callees,
+      callerDepth: cs.maxDepth,
+      calleeDepth: ce.maxDepth,
+      callerNodes: cs.count - 1,
+      calleeNodes: ce.count - 1,
+    };
+  }
+  LF.aggregate = aggregate;
+
+  /* ------------------------------------------------------------------ *
+   * Bootlin Elixir
+   * ------------------------------------------------------------------ */
+
+  const VERSION_RE = /^(latest|v[0-9]+\.[0-9]+(\.[0-9]+)?(-rc[0-9]+)?)$/;
+  const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+  function validVersion(v) {
+    return VERSION_RE.test(String(v || '').trim());
+  }
+
+  /** Strip display annotations, offsets and compiler suffixes for lookup only. */
+  function normalizeSymbol(name) {
+    let s = String(name || '').trim();
+    s = s.replace(ANNOTATION_RE, '');
+    s = s.replace(/\s+\[[^\]]+\]$/, ''); // " [module]"
+    s = s.replace(/\+0x[0-9a-f]+(\/0x[0-9a-f]+)?$/i, ''); // +0x1a/0x50
+    s = s.replace(COMPILER_SUFFIX_RE, '');
+    return s;
+  }
+
+  /** Lookup decision for a tree node: {ok, symbol, reason}. */
+  function lookupFor(node) {
+    if (!node || node.synthetic || node.depth === 0) return { ok: false, symbol: '', reason: 'Synthetic root: not a symbol.' };
+    if (node.depth === 1) {
+      return { ok: false, symbol: '', reason: 'Process name (comm) root, not a kernel symbol. Enter a symbol to look it up manually.' };
+    }
+    return lookupForName(node.name);
+  }
+  function lookupForName(name) {
+    const raw = String(name || '').trim();
+    const base = splitAnnotation(raw).base;
+    if (/^\[.*\]$/.test(base)) return { ok: false, symbol: '', reason: 'Unresolved address or module placeholder ' + base + '.' };
+    if (/^(0x)?[0-9a-f]{6,}$/i.test(base)) return { ok: false, symbol: '', reason: 'Unresolved address.' };
+    const symbol = normalizeSymbol(raw);
+    if (!IDENT_RE.test(symbol)) {
+      return { ok: false, symbol, reason: 'Not a C identifier, so not a Linux kernel symbol. Edit it for a manual lookup.' };
+    }
+    return { ok: true, symbol, reason: '' };
+  }
+
+  function bootlinUrl(version, symbol) {
+    const v = String(version || '').trim();
+    const s = String(symbol || '').trim();
+    if (!VERSION_RE.test(v)) return null;
+    if (!IDENT_RE.test(s)) return null;
+    return 'https://elixir.bootlin.com/linux/' + encodeURIComponent(v) + '/ident/' + encodeURIComponent(s);
+  }
+  LF.bootlin = { validVersion, normalizeSymbol, lookupFor, lookupForName, url: bootlinUrl, VERSION_RE, IDENT_RE };
+
+  /* ------------------------------------------------------------------ *
+   * Example profile (the deterministic fixture from the requirements)
+   * ------------------------------------------------------------------ */
+
+  LF.EXAMPLE_FOLDED = [
+    'app;do_syscall_64;send;shared;copy 30',
+    'app;do_syscall_64;send;shared;free 10',
+    'app;asm_common_interrupt;__handle_irq_event_percpu;shared;ack 20',
+    'ksoftirqd;handle_softirqs;net_rx_action;shared;free 25',
+    'app;other 15',
+    '',
+  ].join('\n');
+
+  global.LightFlame = LF;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script id="lightflame-ui">
+/* LightFlame UI — canvas rendering and interaction.
+ * Imported labels are only ever rendered with textContent or canvas fillText.
+ * SPDX-License-Identifier: MIT
+ */
+(function () {
+  'use strict';
+
+  const LF = window.LightFlame;
+  const $ = (id) => document.getElementById(id);
+  const fmt = LF.formatInt;
+  const pctOf = (w, t) => LF.formatPct(LF.percent(w, t));
+
+  /** Small DOM builder. Strings become text nodes, never markup. */
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const k of Object.keys(attrs)) {
+        const v = attrs[k];
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'class') el.className = v;
+        else if (k === 'text') el.textContent = v;
+        else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v === true ? '' : String(v));
+      }
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      el.append(typeof kid === 'object' ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+
+  /** Append children, skipping null/undefined/false (Element.append would print "null"). */
+  function add(el, ...items) {
+    el.append(...items.flat().filter((x) => x !== null && x !== undefined && x !== false));
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Colors
+   * ------------------------------------------------------------------ */
+
+  const MATCH_COLOR = 'rgb(230,0,230)';
+
+  // flamegraph.pl --hash: stable "hot" palette keyed by the function name.
+  function namehash(name) {
+    let vector = 0;
+    let weight = 1;
+    let max = 1;
+    let mod = 10;
+    name = name.replace(/.(.*?)`/, '');
+    for (let i = 0; i < name.length; i++) {
+      const v = name.charCodeAt(i) % mod;
+      vector += (v / (mod++ - 1)) * weight;
+      max += weight;
+      weight *= 0.7;
+      if (mod > 12) break;
+    }
+    return 1 - vector / max;
+  }
+  const hashCache = new Map();
+  function hashColor(name) {
+    let c = hashCache.get(name);
+    if (!c) {
+      const v1 = namehash(name);
+      const v2 = namehash(name.split('').reverse().join(''));
+      c = 'rgb(' + (205 + Math.round(50 * v2)) + ',' + Math.round(230 * v1) + ',' + Math.round(55 * v2) + ')';
+      hashCache.set(name, c);
+    }
+    return c;
+  }
+
+  function ctxSegments(ctxW) {
+    return LF.CONTEXT_ORDER.filter((k) => ctxW[k] > 0).map((k) => [LF.CONTEXTS[k].color, ctxW[k], k]);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Canvas flame renderer
+   * ------------------------------------------------------------------ */
+
+  class FlameCanvas {
+    constructor(opts) {
+      this.o = opts;
+      this.scroller = opts.scroller;
+      this.canvas = opts.canvas;
+      this.g = this.canvas.getContext('2d');
+      this.orientation = opts.orientation || 'up'; // 'up': root at the bottom
+      this.skipRoot = !!opts.skipRoot;
+      this.selfGaps = false;
+      this.ROW = 16;
+      this.PAD = 3;
+      this.root = null;
+      this.zoom = null;
+      this.maxDepth = 0;
+      this.rows = [];
+      this.charW = 7;
+      this.scrollToRoot = true;
+      this.patterns = new Map();
+      this.canvas.addEventListener('mousemove', (e) => {
+        const hit = this.hitAt(e);
+        this.canvas.style.cursor = hit ? 'pointer' : 'default';
+        if (opts.onHover) opts.onHover(hit, e, this);
+      });
+      this.canvas.addEventListener('mouseleave', () => opts.onHover && opts.onHover(null, null, this));
+      this.canvas.addEventListener('click', (e) => opts.onClick && opts.onClick(this.hitAt(e), e, this));
+    }
+
+    setRoot(root, maxDepth) {
+      this.root = root;
+      this.zoom = root;
+      this.maxDepth = maxDepth;
+      this.scrollToRoot = true;
+    }
+
+    rowCount() {
+      return Math.max(1, this.maxDepth + 1 - (this.skipRoot ? 1 : 0));
+    }
+    rowIndexOf(depth) {
+      return depth - (this.skipRoot ? 1 : 0);
+    }
+    rowY(ri) {
+      const n = this.rowCount();
+      return this.PAD + (this.orientation === 'up' ? n - 1 - ri : ri) * this.ROW;
+    }
+
+    hatch(color) {
+      let p = this.patterns.get(color);
+      if (!p) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 6;
+        const g = c.getContext('2d');
+        g.strokeStyle = color;
+        g.lineWidth = 1.2;
+        g.beginPath();
+        g.moveTo(-1, 7);
+        g.lineTo(7, -1);
+        g.stroke();
+        p = this.g.createPattern(c, 'repeat');
+        this.patterns.set(color, p);
+      }
+      return p;
+    }
+
+    draw() {
+      const width = Math.max(200, Math.floor(this.scroller.clientWidth));
+      const n = this.rowCount();
+      const height = n * this.ROW + this.PAD * 2;
+      const dpr = window.devicePixelRatio || 1;
+      const c = this.canvas;
+      const W = Math.round(width * dpr);
+      const H = Math.round(height * dpr);
+      if (c.width !== W || c.height !== H) {
+        c.width = W;
+        c.height = H;
+        c.style.width = width + 'px';
+        c.style.height = height + 'px';
+      }
+      const g = this.g;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, width, height);
+      this.width = width;
+      this.rows = Array.from({ length: n }, () => []);
+      if (!this.root) return;
+      g.font = '12px Verdana, "DejaVu Sans", "Bitstream Vera Sans", sans-serif';
+      g.textBaseline = 'middle';
+      this.charW = g.measureText('abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJ').width / 37;
+
+      // Ancestors of the zoomed frame span the full width, faded.
+      for (let a = this.zoom.parent; a; a = a.parent) this.frame(a, 0, width, true);
+
+      const scale = width / (this.zoom.total || 1);
+      const MIN = 0.2;
+      const stack = [this.zoom, 0];
+      while (stack.length) {
+        const x = stack.pop();
+        const node = stack.pop();
+        this.frame(node, x, node.total * scale, false);
+        const kids = node.children;
+        if (!kids.length) continue;
+        let cx = x;
+        const pending = [];
+        for (let i = 0; i < kids.length; i++) {
+          const kw = kids[i].total * scale;
+          if (kw >= MIN) pending.push(kids[i], cx);
+          cx += kw;
+        }
+        for (let i = pending.length - 2; i >= 0; i -= 2) stack.push(pending[i], pending[i + 1]);
+        if (this.selfGaps && node.self > 0) {
+          const gw = node.self * scale;
+          if (gw >= 1) this.gap(node, cx, gw);
+        }
+      }
+      for (const r of this.rows) r.sort((a, b) => a.x0 - b.x0);
+      if (this.scrollToRoot) {
+        this.scrollToRoot = false;
+        this.scroller.scrollTop = this.orientation === 'up' ? this.scroller.scrollHeight : 0;
+      }
+    }
+
+    frame(node, x, w, faded) {
+      const ri = this.rowIndexOf(node.depth);
+      if (ri < 0 || ri >= this.rows.length) return;
+      const y = this.rowY(ri);
+      const g = this.g;
+      this.rows[ri].push({ x0: x, x1: x + w, node, gap: false });
+      const st = this.o.styleOf(node);
+      const fw = Math.max(w - (w > 3 ? 1 : 0), 0.5);
+      const fh = this.ROW - 1;
+      g.globalAlpha = faded ? 0.5 : 1;
+      if (st.segments) {
+        let tot = 0;
+        for (const s of st.segments) tot += s[1];
+        let sx = x;
+        for (const s of st.segments) {
+          const sw = (fw * s[1]) / tot;
+          g.fillStyle = s[0];
+          g.fillRect(sx, y, sw, fh);
+          sx += sw;
+        }
+        if (st.mixed) {
+          g.fillStyle = this.hatch('rgba(15,23,42,0.45)');
+          g.fillRect(x, y, fw, fh);
+        }
+      } else {
+        g.fillStyle = st.fill;
+        g.fillRect(x, y, fw, fh);
+      }
+      if (st.match && st.outlineMatch && fw > 2) {
+        g.strokeStyle = MATCH_COLOR;
+        g.lineWidth = 2;
+        g.strokeRect(x + 1, y + 1, fw - 2, fh - 2);
+      }
+      if (st.selected) {
+        g.strokeStyle = '#0f172a';
+        g.lineWidth = 2;
+        g.strokeRect(x + 1, y + 1, Math.max(fw - 2, 1), fh - 2);
+      }
+      if (w >= 22) this.label(st.label, x, y, fw, fh, '#000');
+      g.globalAlpha = 1;
+    }
+
+    label(text, x, y, fw, fh, color) {
+      const max = Math.floor((fw - 6) / this.charW);
+      if (max < 3) return;
+      const t = text.length <= max ? text : text.slice(0, max - 2) + '..';
+      const g = this.g;
+      g.save();
+      g.beginPath();
+      g.rect(x, y, fw, fh);
+      g.clip();
+      g.fillStyle = color;
+      g.fillText(t, x + 3, y + fh / 2 + 0.5);
+      g.restore();
+    }
+
+    gap(node, x, w) {
+      const ri = this.rowIndexOf(node.depth + 1);
+      if (ri < 0 || ri >= this.rows.length) return;
+      const y = this.rowY(ri);
+      const g = this.g;
+      const fw = Math.max(w - 1, 0.5);
+      const fh = this.ROW - 1;
+      this.rows[ri].push({ x0: x, x1: x + w, node, gap: true });
+      g.fillStyle = '#eef2f7';
+      g.fillRect(x, y, fw, fh);
+      g.fillStyle = this.hatch('#94a3b8');
+      g.fillRect(x, y, fw, fh);
+      if (w >= 60) this.label('Self / unresolved', x, y, fw, fh, '#334155');
+    }
+
+    hitAt(e) {
+      const r = this.canvas.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      const n = this.rowCount();
+      const k = Math.floor((y - this.PAD) / this.ROW);
+      if (k < 0 || k >= n) return null;
+      const row = this.rows[this.orientation === 'up' ? n - 1 - k : k];
+      if (!row) return null;
+      let lo = 0;
+      let hi = row.length - 1;
+      let found = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (row[mid].x0 <= x) {
+          found = mid;
+          lo = mid + 1;
+        } else hi = mid - 1;
+      }
+      return found >= 0 && x <= row[found].x1 ? row[found] : null;
+    }
+
+    scrollToDepth(depth) {
+      const ri = this.rowIndexOf(depth);
+      if (ri < 0) return;
+      const y = this.rowY(ri);
+      const s = this.scroller;
+      if (y < s.scrollTop + 8 || y + this.ROW > s.scrollTop + s.clientHeight - 8) {
+        s.scrollTop = Math.max(0, y - s.clientHeight / 2);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * State
+   * ------------------------------------------------------------------ */
+
+  const state = {
+    profile: null,
+    view: 'flame', // 'flame' | 'sandwich'
+    colorMode: 'standard', // 'standard' | 'context'
+    flame: { zoom: null, selected: null },
+    search: { query: '', exact: false, result: null, shown: 200, activeId: -1, symbolSet: null },
+    sandwich: null, // {symbol, agg, selected}
+    history: [],
+    bootlinVersion: 'latest',
+    error: null,
+    lastImport: null,
+    importSeq: 0, // incremented after every import attempt
+  };
+
+  let flameView;
+  let callersView;
+  let calleesView;
+
+  function loadPrefs() {
+    try {
+      const v = localStorage.getItem('lightflame.bootlinVersion');
+      if (v && LF.bootlin.validVersion(v)) state.bootlinVersion = v;
+      const c = localStorage.getItem('lightflame.colorMode');
+      if (c === 'context' || c === 'standard') state.colorMode = c;
+    } catch (e) {
+      /* storage unavailable (e.g. privacy mode): keep defaults */
+    }
+  }
+  function savePref(k, v) {
+    try {
+      localStorage.setItem('lightflame.' + k, v);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Styles for the renderer
+   * ------------------------------------------------------------------ */
+
+  function flameStyle(node) {
+    const s = state.search.result;
+    const match = !!(s && s.mark[node.id]);
+    const st = { label: node.name, match, selected: node === state.flame.selected, outlineMatch: false };
+    if (state.colorMode === 'context') {
+      st.fill = LF.CONTEXTS[node.c.ctx].color;
+      st.outlineMatch = match;
+    } else if (match) {
+      st.fill = MATCH_COLOR;
+    } else {
+      st.fill = (node.svg && node.svg.fill) || hashColor(node.name);
+    }
+    return st;
+  }
+
+  function trieStyle(t) {
+    const set = state.search.symbolSet;
+    const match = !!(set && set.has(t.name));
+    const sel = state.sandwich && state.sandwich.selected === t;
+    const st = { label: t.name, match, selected: sel, outlineMatch: false };
+    if (state.colorMode === 'context') {
+      const segs = ctxSegments(t.ctxW);
+      if (segs.length === 1) st.fill = segs[0][0];
+      else if (segs.length === 0) st.fill = LF.CONTEXTS.unknown.color;
+      else {
+        st.segments = segs;
+        st.mixed = true;
+      }
+      st.outlineMatch = match;
+    } else if (match) {
+      st.fill = MATCH_COLOR;
+    } else {
+      st.fill = hashColor(t.name);
+    }
+    return st;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Drawing
+   * ------------------------------------------------------------------ */
+
+  let drawPending = false;
+  function scheduleDraw() {
+    if (drawPending) return;
+    drawPending = true;
+    requestAnimationFrame(() => {
+      drawPending = false;
+      drawNow();
+    });
+  }
+  function drawNow() {
+    if (!state.profile) return;
+    if (state.view === 'flame') flameView.draw();
+    else {
+      callersView.draw();
+      calleesView.draw();
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Tooltip and status
+   * ------------------------------------------------------------------ */
+
+  function showTooltip(e, lines) {
+    const tip = $('tooltip');
+    tip.replaceChildren(...lines);
+    tip.hidden = false;
+    const pad = 14;
+    const r = tip.getBoundingClientRect();
+    let x = e.clientX + pad;
+    let y = e.clientY + pad;
+    if (x + r.width > window.innerWidth - 4) x = Math.max(4, e.clientX - r.width - pad);
+    if (y + r.height > window.innerHeight - 4) y = Math.max(4, e.clientY - r.height - pad);
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+  }
+  function hideTooltip() {
+    $('tooltip').hidden = true;
+  }
+  function setStatus(text) {
+    $('statusbar').textContent = text;
+  }
+
+  function ctxLine(key, suffix) {
+    const c = LF.CONTEXTS[key];
+    return h('div', { class: 'tip-ctx' }, h('span', { class: 'swatch', style: 'background:' + c.color }), c.label + (suffix || ''));
+  }
+
+  function hoverMain(hit, e) {
+    const p = state.profile;
+    if (!hit || !p) {
+      hideTooltip();
+      setStatus(zoomStatus());
+      return;
+    }
+    const n = hit.node;
+    if (hit.gap) {
+      const label = p.format === 'svg' ? 'Self / unresolved' : 'Self';
+      showTooltip(e, [
+        h('div', { class: 'tip-name', text: label + ' of ' + n.name }),
+        h('div', { text: fmt(n.self) + ' ' + p.countName + ' · ' + pctOf(n.self, p.total) + ' of profile' }),
+        h('div', { class: 'muted', text: 'Parent weight not covered by visible children (omitted frames or true self samples).' }),
+      ]);
+      setStatus(label + ' of ' + n.name + ': ' + fmt(n.self));
+      return;
+    }
+    const d = LF.describeContext(p, n);
+    showTooltip(e, [
+      h('div', { class: 'tip-name', text: n.name }),
+      h('div', { text: fmt(n.total) + ' ' + p.countName + ' · ' + pctOf(n.total, p.total) + ' of profile' }),
+      n.children.length ? h('div', { class: 'muted', text: (p.format === 'svg' ? 'Self / unresolved: ' : 'Self: ') + fmt(n.self) }) : null,
+      ctxLine(d.key, d.inferred ? ' (inferred)' : ''),
+    ]);
+    setStatus(n.name + ' — ' + fmt(n.total) + ' (' + pctOf(n.total, p.total) + ') — ' + d.label);
+  }
+
+  function clickMain(hit, e) {
+    if (!hit || !state.profile) return;
+    const node = hit.node;
+    if (hit.gap || e.shiftKey || e.ctrlKey || e.metaKey) {
+      state.flame.selected = node;
+      renderDetails();
+      scheduleDraw();
+      return;
+    }
+    pushHistory();
+    state.flame.zoom = node;
+    state.flame.selected = node;
+    renderToolbar();
+    renderDetails();
+    scheduleDraw();
+  }
+
+  function hoverTrie(side) {
+    return (hit, e) => {
+      const sw = state.sandwich;
+      if (!hit || !sw) {
+        hideTooltip();
+        return;
+      }
+      const t = hit.node;
+      const p = state.profile;
+      const segs = ctxSegments(t.ctxW);
+      showTooltip(e, [
+        h('div', { class: 'tip-name', text: t.name }),
+        h('div', { text: (side === 'callers' ? 'Caller, ' : 'Callee, ') + 'depth ' + t.depth + ' from center' }),
+        h('div', { text: fmt(t.total) + ' · ' + pctOf(t.total, sw.agg.total) + ' of center · ' + pctOf(t.total, p.total) + ' of profile' }),
+        segs.length > 1 ? h('div', { class: 'tip-ctx' }, h('span', { class: 'swatch mixed' }), 'Mixed contexts') : segs.length ? ctxLine(segs[0][2]) : null,
+        t.interruptW ? h('div', { class: 'muted', text: side === 'callers' ? 'Interrupted here (not a direct call) for ' + fmt(t.interruptW) : 'Entered via interrupt/exception for ' + fmt(t.interruptW) }) : null,
+      ]);
+      setStatus(t.name + ' — ' + fmt(t.total));
+    };
+  }
+
+  function clickTrie(side) {
+    return (hit, e, view) => {
+      if (!hit || !state.sandwich) return;
+      const t = hit.node;
+      state.sandwich.selected = t;
+      if (!(e.shiftKey || e.ctrlKey || e.metaKey)) view.zoom = t;
+      renderDetails();
+      scheduleDraw();
+    };
+  }
+
+  function zoomStatus() {
+    const p = state.profile;
+    if (!p) return '';
+    if (state.view === 'sandwich' && state.sandwich) {
+      return 'Sandwich: ' + state.sandwich.symbol + ' — callers above, callees below. Click to zoom a side, click the center to reset.';
+    }
+    const z = state.flame.zoom;
+    if (!z || z === p.root) return 'Click a frame to zoom; Shift+click to select without zooming.';
+    return 'Zoomed to ' + z.name + ' (' + pctOf(z.total, p.total) + ' of profile).';
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Navigation and history
+   * ------------------------------------------------------------------ */
+
+  function triePath(t) {
+    const out = [];
+    for (let n = t; n && n.parent; n = n.parent) out.push(n.name);
+    return out.reverse();
+  }
+  function trieFind(root, path) {
+    let t = root;
+    for (const name of path || []) {
+      const next = t.children.find((c) => c.name === name);
+      if (!next) return t;
+      t = next;
+    }
+    return t;
+  }
+
+  function snapshot() {
+    const sw = state.sandwich;
+    return {
+      view: state.view,
+      zoom: state.flame.zoom ? state.flame.zoom.id : 0,
+      selected: state.flame.selected ? state.flame.selected.id : -1,
+      sandwich: sw
+        ? {
+            symbol: sw.symbol,
+            callerZoom: triePath(callersView.zoom),
+            calleeZoom: triePath(calleesView.zoom),
+            selected: sw.selected ? { side: sw.selectedSide, path: triePath(sw.selected) } : null,
+          }
+        : null,
+    };
+  }
+  function pushHistory() {
+    if (!state.profile) return;
+    state.history.push(snapshot());
+    if (state.history.length > 200) state.history.shift();
+  }
+  function restore(s) {
+    const p = state.profile;
+    state.flame.zoom = p.nodes[s.zoom] || p.root;
+    state.flame.selected = s.selected >= 0 ? p.nodes[s.selected] : null;
+    if (s.sandwich) {
+      if (!state.sandwich || state.sandwich.symbol !== s.sandwich.symbol) setSandwich(s.sandwich.symbol);
+      callersView.zoom = trieFind(state.sandwich.agg.callers, s.sandwich.callerZoom);
+      calleesView.zoom = trieFind(state.sandwich.agg.callees, s.sandwich.calleeZoom);
+      const sel = s.sandwich.selected;
+      state.sandwich.selected = sel ? trieFind(sel.side === 'callers' ? state.sandwich.agg.callers : state.sandwich.agg.callees, sel.path) : null;
+    }
+    state.view = s.view === 'sandwich' && state.sandwich ? 'sandwich' : 'flame';
+    renderAll();
+  }
+  function goBack() {
+    const s = state.history.pop();
+    if (s) restore(s);
+    renderToolbar();
+  }
+
+  /** Reveal and select one exact occurrence in the original flame graph. */
+  function focusNode(node, fromResult) {
+    if (!state.profile || !node) return;
+    pushHistory();
+    state.view = 'flame';
+    state.flame.zoom = node;
+    state.flame.selected = node;
+    if (fromResult) state.search.activeId = node.id;
+    renderAll();
+    flameView.draw();
+    flameView.scrollToDepth(node.depth);
+  }
+
+  function setSandwich(symbol) {
+    const agg = LF.aggregate(state.profile, symbol);
+    state.sandwich = { symbol, agg, selected: null, selectedSide: null };
+    callersView.setRoot(agg.callers, agg.callerDepth);
+    calleesView.setRoot(agg.callees, agg.calleeDepth);
+  }
+
+  /** Aggregate callers and callees of an exact stored symbol. */
+  function openSandwich(symbol) {
+    if (!state.profile) return;
+    pushHistory();
+    setSandwich(symbol);
+    state.view = 'sandwich';
+    renderAll();
+  }
+
+  function showFlame() {
+    if (state.view === 'flame') return;
+    pushHistory();
+    state.view = 'flame';
+    renderAll();
+  }
+
+  function resetZoom() {
+    if (!state.profile) return;
+    pushHistory();
+    if (state.view === 'flame') state.flame.zoom = state.profile.root;
+    else if (state.sandwich) {
+      callersView.zoom = state.sandwich.agg.callers;
+      calleesView.zoom = state.sandwich.agg.callees;
+      state.sandwich.selected = null;
+    }
+    renderAll();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Search
+   * ------------------------------------------------------------------ */
+
+  let searchTimer = 0;
+  function runSearch() {
+    clearTimeout(searchTimer);
+    const p = state.profile;
+    const q = $('search-input').value;
+    state.search.query = q;
+    state.search.exact = $('search-exact').checked;
+    state.search.shown = 200;
+    state.search.result = p ? LF.search(p, q, { exact: state.search.exact }) : null;
+    state.search.symbolSet = state.search.result ? new Set(state.search.result.matchedSymbols) : null;
+    renderSearch();
+    scheduleDraw();
+  }
+
+  function pathText(node) {
+    return LF.pathOf(node)
+      .slice(0, -1)
+      .map((n) => n.name)
+      .join(' › ');
+  }
+  function shortPath(node) {
+    const names = LF.pathOf(node)
+      .slice(0, -1)
+      .map((n) => n.name);
+    if (names.length <= 7) return names.join(' › ');
+    return names.slice(0, 2).join(' › ') + ' › … (' + (names.length - 6) + ' more) … › ' + names.slice(-4).join(' › ');
+  }
+
+  function ctxChip(key, extra) {
+    const c = LF.CONTEXTS[key];
+    return h('span', { class: 'ctx-chip' }, h('span', { class: 'swatch', style: 'background:' + c.color }), c.label + (extra || ''));
+  }
+
+  function resultRow(node, nested, activeId, onPick) {
+    const p = state.profile;
+    const d = LF.describeContext(p, node);
+    return h(
+      'li',
+      { class: 'result' + (node.id === activeId ? ' active' : ''), 'data-node': node.id },
+      h(
+        'button',
+        { class: 'result-main', type: 'button', title: 'Focus this path in the flame graph', onclick: () => onPick(node) },
+        h('span', { class: 'r-head' }, h('span', { class: 'r-sym', text: node.name }), h('span', { class: 'r-w', text: fmt(node.total) + ' · ' + pctOf(node.total, p.total) })),
+        h('span', { class: 'r-path', title: pathText(node) || '(root)', text: shortPath(node) || '(root)' }),
+        h('span', { class: 'r-meta' }, ctxChip(d.key, d.inferred ? '' : ''), nested ? h('span', { class: 'badge', text: 'nested in a match' }) : null)
+      ),
+      h('button', { class: 'r-agg', type: 'button', title: 'Aggregate ' + node.name + ' (callers and callees)', onclick: () => openSandwich(node.name) }, 'Aggregate')
+    );
+  }
+
+  function renderSearch() {
+    const p = state.profile;
+    const sum = $('search-summary');
+    const list = $('search-results');
+    list.replaceChildren();
+    const r = state.search.result;
+    if (!p) {
+      sum.textContent = 'Load a profile to search.';
+      return;
+    }
+    if (!r) {
+      sum.replaceChildren(h('span', { class: 'muted', text: 'Searches every frame in the profile, including frames outside the zoom and labels too narrow to show. Case-insensitive substring; tick Exact symbol for an exact name.' }));
+      return;
+    }
+    if (!r.results.length) {
+      sum.replaceChildren(
+        h('div', { class: 'empty-results' }, h('strong', { text: 'No matches' }), ' for “' + r.query + '” in ' + fmt(p.stats.nodes) + ' frames (' + fmt(p.stats.symbols) + ' symbols). The whole profile was searched.')
+      );
+      return;
+    }
+    const syms = r.matchedSymbols;
+    sum.replaceChildren(
+      h('div', { class: 'sum-main' }, h('strong', { text: fmt(r.results.length) + ' path' + (r.results.length === 1 ? '' : 's') }), ' · matched ', h('strong', { text: LF.formatPct(r.coveragePct) }), ' of profile (' + fmt(r.coverage) + ' of ' + fmt(p.total) + ', each sample counted once)'),
+      h('div', { class: 'muted small', text: fmt(syms.length) + ' symbol' + (syms.length === 1 ? '' : 's') + ': ' + syms.slice(0, 4).join(', ') + (syms.length > 4 ? ', …' : '') })
+    );
+    const shown = r.results.slice(0, state.search.shown);
+    for (const node of shown) list.append(resultRow(node, !!r.nested[node.id], state.search.activeId, (n) => focusNode(n, true)));
+    if (r.results.length > shown.length) {
+      list.append(
+        h('li', { class: 'more' }, h('button', { type: 'button', class: 'btn small', onclick: () => { state.search.shown += 200; renderSearch(); } }, 'Show more (' + fmt(r.results.length - shown.length) + ' remaining)'))
+      );
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Details panel
+   * ------------------------------------------------------------------ */
+
+  function dl(pairs) {
+    const el = h('dl', { class: 'kv' });
+    for (const [k, v] of pairs) {
+      if (v === null || v === undefined) continue;
+      el.append(h('dt', { text: k }), h('dd', null, v));
+    }
+    return el;
+  }
+
+  function bootlinBlock(lookup, originalName) {
+    const input = h('input', { type: 'text', class: 'mono', id: 'bootlin-symbol', value: lookup.symbol || '', spellcheck: 'false', autocomplete: 'off', placeholder: 'kernel symbol', 'aria-label': 'Symbol to look up in Bootlin' });
+    const link = h('a', { class: 'btn primary', id: 'bootlin-open', target: '_blank', rel: 'noopener noreferrer' }, 'Open in Bootlin');
+    const url = h('div', { class: 'url mono', id: 'bootlin-url' });
+    const update = () => {
+      const u = LF.bootlin.url(state.bootlinVersion, input.value);
+      if (u) {
+        link.href = u;
+        link.removeAttribute('aria-disabled');
+        url.textContent = u;
+      } else {
+        link.removeAttribute('href');
+        link.setAttribute('aria-disabled', 'true');
+        url.textContent = !LF.bootlin.validVersion(state.bootlinVersion)
+          ? 'Invalid kernel version'
+          : input.value.trim()
+            ? 'Enter a C identifier (letters, digits, underscore)'
+            : 'Enter a symbol';
+      }
+    };
+    input.addEventListener('input', update);
+    update();
+    const notes = [];
+    if (!lookup.ok) notes.push(h('div', { class: 'note warn-text', text: lookup.reason }));
+    else if (originalName && lookup.symbol !== originalName) {
+      notes.push(h('div', { class: 'note', text: 'Lookup uses “' + lookup.symbol + '”; the profile keeps “' + originalName + '”.' }));
+    }
+    return h(
+      'div',
+      { class: 'bootlin' },
+      h('div', { class: 'bootlin-head' }, h('strong', { text: 'Linux source' }), h('span', { class: 'muted bl-ver', text: ' · Bootlin version ' + state.bootlinVersion })),
+      h('div', { class: 'bootlin-row' }, input, link),
+      url,
+      notes,
+      h('div', { class: 'note muted', text: 'Opens upstream Linux; vendor or distribution kernels can differ. Only the version and symbol are sent.' })
+    );
+  }
+
+  function ctxBreakdown(ctxW, total) {
+    const segs = ctxSegments(ctxW);
+    const bar = h('div', { class: 'ctx-bar' + (segs.length > 1 ? ' mixed' : '') });
+    let tot = 0;
+    for (const s of segs) tot += s[1];
+    for (const s of segs) bar.append(h('span', { style: 'background:' + s[0] + ';flex:' + s[1] / tot, title: LF.CONTEXTS[s[2]].label + ' ' + fmt(s[1]) }));
+    const list = h('ul', { class: 'ctx-list' });
+    for (const s of segs) {
+      list.append(h('li', null, ctxChip(s[2]), h('span', { class: 'mono', text: fmt(s[1]) + ' (' + pctOf(s[1], total) + ')' })));
+    }
+    return h('div', { class: 'ctx-breakdown' }, segs.length > 1 ? h('div', { class: 'mixed-flag' }, h('span', { class: 'swatch mixed' }), 'Mixed contexts — weight by context:') : null, bar, list);
+  }
+
+  function renderDetails() {
+    const box = $('details-body');
+    box.replaceChildren();
+    const p = state.profile;
+    if (!p) {
+      box.append(h('p', { class: 'muted', text: 'Hover or click a frame to see its details.' }));
+      return;
+    }
+    if (state.view === 'sandwich' && state.sandwich) {
+      renderSandwichDetails(box);
+      return;
+    }
+    const node = state.flame.selected;
+    if (!node) {
+      box.append(h('p', { class: 'muted', text: 'Click a frame to zoom and select it. Shift+click selects without zooming.' }));
+      box.append(bootlinBlock({ ok: false, symbol: '', reason: 'No frame selected. You can still enter a symbol for a manual lookup.' }));
+      return;
+    }
+    const d = LF.describeContext(p, node);
+    const isSvg = p.format === 'svg';
+    const flags = [];
+    if (node.synthetic) flags.push(h('span', { class: 'badge', text: 'synthetic root' }));
+    else if (node.depth === 1) flags.push(h('span', { class: 'badge', text: 'process (comm) root' }));
+    if (node.edge === 'interrupt') flags.push(h('span', { class: 'badge warn', text: 'entered via interrupt' }));
+    if (node.edge === 'exception') flags.push(h('span', { class: 'badge warn', text: 'entered via exception' }));
+    if (node.ambiguousParent) flags.push(h('span', { class: 'badge warn', text: 'ambiguous parent (rounding)' }));
+    if (node.approximateParent) flags.push(h('span', { class: 'badge warn', text: 'approximate parent' }));
+    if (node.inconsistent) flags.push(h('span', { class: 'badge err', text: 'children exceed count by ' + fmt(node.inconsistent) }));
+
+    const path = LF.pathOf(node);
+    const pathList = h('ol', { class: 'path-list mono' });
+    for (const a of path) {
+      const li = h('li', null, h('button', { type: 'button', class: 'linkish', title: 'Focus this frame', onclick: () => focusNode(a) }, a.name));
+      if (a.edge) li.append(h('span', { class: 'badge warn small', text: a.edge === 'interrupt' ? 'interrupt' : 'exception' }));
+      pathList.append(li);
+    }
+    const selfLabel = isSvg ? (node.children.length ? 'Self / unresolved' : 'Self / unresolved (leaf)') : 'Self';
+    add(box,
+      h('div', { class: 'sym mono', text: node.name }),
+      flags.length ? h('div', { class: 'flags' }, flags) : null,
+      dl([
+        ['Inclusive', fmt(node.total) + ' ' + p.countName + ' · ' + pctOf(node.total, p.total) + ' of profile'],
+        ['Of parent', node.parent ? pctOf(node.total, node.parent.total) : null],
+        [selfLabel, fmt(node.self) + ' (' + pctOf(node.self, p.total) + ')'],
+        ['Depth', String(node.depth)],
+        ['Context', h('span', null, ctxChip(d.key, d.inferred ? ' (inferred)' : ''), h('div', { class: 'ctx-how', text: d.how }), d.domain ? h('div', { class: 'muted small', text: 'Execution domain: ' + d.domain + ' (from annotation)' }) : null)],
+        node.edge ? ['Note', node.edge === 'interrupt' ? 'The parent frame was interrupted here; this is not a direct call.' : 'The parent frame took an exception here; this is not a direct call.'] : null,
+        isSvg && node.svg ? ['SVG frame', h('span', null, node.svg.fill ? h('span', { class: 'swatch', style: 'background:' + node.svg.fill }) : null, 'x=' + node.svg.x + ' w=' + node.svg.w + (node.svg.fill ? ' ' + node.svg.fill : ''))] : null,
+      ].filter(Boolean)),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { type: 'button', class: 'btn', id: 'focus-path-btn', onclick: () => focusNode(node) }, 'Focus this path'),
+        node.synthetic ? null : h('button', { type: 'button', class: 'btn', id: 'aggregate-btn', onclick: () => openSandwich(node.name) }, 'Aggregate this function')
+      ),
+      h('details', { class: 'path', open: path.length <= 12 }, h('summary', { text: 'Path (' + path.length + ' frames, root first)' }), pathList),
+      bootlinBlock(LF.bootlin.lookupFor(node), node.name)
+    );
+  }
+
+  function renderSandwichDetails(box) {
+    const p = state.profile;
+    const sw = state.sandwich;
+    const agg = sw.agg;
+    const t = sw.selected;
+    if (!t || !t.parent) {
+      add(box,
+        h('div', { class: 'sym mono', text: agg.symbol }),
+        h('div', { class: 'flags' }, h('span', { class: 'badge', text: 'sandwich center' })),
+        dl([
+          ['Center', fmt(agg.total) + ' ' + p.countName + ' · ' + LF.formatPct(agg.pct) + ' of profile'],
+          ['Self', fmt(agg.self) + ' (samples ending at the center)'],
+          ['Occurrences', agg.occurrences.length + ' outermost path(s)' + (agg.nestedOccurrences.length ? ', ' + agg.nestedOccurrences.length + ' nested recursive' : '')],
+          ['Contexts', ctxBreakdown(agg.ctxW, agg.total)],
+        ]),
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => showFlame() }, 'Back to flame graph')),
+        bootlinBlock(LF.bootlin.lookupForName(agg.symbol), agg.symbol)
+      );
+      return;
+    }
+    const side = sw.selectedSide;
+    const rel = side === 'callers' ? (t.depth === 1 ? 'Immediate caller' : 'Caller, ' + t.depth + ' levels above') : t.depth === 1 ? 'Immediate callee' : 'Callee, ' + t.depth + ' levels below';
+    add(box,
+      h('div', { class: 'sym mono', text: t.name }),
+      h('div', { class: 'flags' }, h('span', { class: 'badge', text: rel })),
+      dl([
+        ['Weight', fmt(t.total) + ' · ' + pctOf(t.total, agg.total) + ' of center · ' + pctOf(t.total, p.total) + ' of profile'],
+        side === 'callees' ? ['Self', fmt(t.self) + ' (samples ending here)'] : null,
+        ['Contexts', ctxBreakdown(t.ctxW, t.total)],
+        t.interruptW
+          ? ['Note', side === 'callers' ? fmt(t.interruptW) + ' of this weight was interrupted here (interrupt/exception entry), not a direct call.' : fmt(t.interruptW) + ' of this weight was entered via an interrupt/exception.']
+          : null,
+        ['Merged', t.sources + ' branch(es) merged by name. Totals alone cannot show which caller pairs with which callee; use the paths list.'],
+      ].filter(Boolean)),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { type: 'button', class: 'btn', onclick: () => openSandwich(t.name) }, 'Aggregate this function'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { state.sandwich.selected = null; renderDetails(); scheduleDraw(); } }, 'Show center')
+      ),
+      bootlinBlock(LF.bootlin.lookupForName(t.name), t.name)
+    );
+  }
+
+  /* Paths through the sandwich center: keeps individual paths reachable. */
+  function renderOccurrences() {
+    const panel = $('occurrences-panel');
+    const list = $('occurrences-list');
+    list.replaceChildren();
+    if (state.view !== 'sandwich' || !state.sandwich) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    const agg = state.sandwich.agg;
+    $('occurrences-title').textContent = 'Paths through ' + agg.symbol;
+    $('occurrences-summary').textContent =
+      agg.occurrences.length + ' outermost occurrence(s) make up the center' + (agg.nestedOccurrences.length ? '; ' + agg.nestedOccurrences.length + ' nested recursive occurrence(s) stay below it.' : '.') + ' Click to focus one in the flame graph.';
+    const shown = agg.occurrences.slice(0, 200);
+    for (const n of shown) list.append(resultRow(n, false, -1, (x) => focusNode(x)));
+    if (agg.occurrences.length > shown.length) list.append(h('li', { class: 'muted small', text: '… ' + (agg.occurrences.length - shown.length) + ' more (use search with Exact symbol).' }));
+    for (const n of agg.nestedOccurrences.slice(0, 50)) list.append(resultRow(n, true, -1, (x) => focusNode(x)));
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Header, banners, toolbar, legend, warnings
+   * ------------------------------------------------------------------ */
+
+  function renderInfo() {
+    const box = $('profile-info');
+    const p = state.profile;
+    if (!p) {
+      box.replaceChildren(h('span', { class: 'muted', text: 'No profile loaded' }));
+      return;
+    }
+    const warnCount = p.warnings.filter((w) => w.level !== 'info').length;
+    box.replaceChildren(
+      h('span', { class: 'file mono', title: p.fileName, text: p.fileName }),
+      h('span', { class: 'pill', id: 'info-format', text: p.format === 'svg' ? 'FlameGraph SVG (reconstructed)' : 'Folded stacks' + (p.hasKernelAnnotations ? ' · _[k]' : '') }),
+      h('span', { class: 'pill', id: 'info-total', title: 'Total weight', text: 'Total ' + fmt(p.total) + ' ' + p.countName }),
+      h('span', { class: 'pill', text: fmt(p.stats.nodes) + ' frames' }),
+      warnCount
+        ? h('a', { class: 'pill warn', href: '#warnings-panel', id: 'info-warnings', text: '⚠ ' + warnCount + ' warning' + (warnCount === 1 ? '' : 's') })
+        : h('span', { class: 'pill ok', id: 'info-warnings', text: 'No import warnings' })
+    );
+  }
+
+  function renderBanners() {
+    const box = $('banners');
+    box.replaceChildren();
+    const e = state.error;
+    if (e) {
+      const details = e.details && e.details.length ? h('ul', { class: 'err-details mono' }, e.details.map((d) => h('li', { text: d }))) : null;
+      add(box,
+        h(
+          'div',
+          { class: 'banner error', role: 'alert', id: 'error-banner' },
+          h('div', null, h('strong', { text: 'Could not open ' + (e.fileName || 'file') + ': ' }), h('span', { id: 'error-message', text: e.message })),
+          details,
+          e.hint ? h('div', { class: 'hint', text: e.hint }) : null,
+          h('div', { class: 'muted small', text: state.profile ? 'The previously loaded profile (' + state.profile.fileName + ') is still open.' : 'No profile is loaded.' }),
+          h('button', { type: 'button', class: 'btn small', onclick: () => { state.error = null; renderBanners(); } }, 'Dismiss')
+        )
+      );
+    }
+    const p = state.profile;
+    if (p && p.format === 'svg') {
+      add(box,
+        h(
+          'div',
+          { class: 'banner notice', id: 'svg-notice' },
+          h('strong', { text: 'Reconstructed from SVG. ' }),
+          'Narrow frames may have been omitted, annotations stripped and coordinates rounded. Search and aggregation cover recoverable frames only. Parent weight not covered by visible children is shown as ',
+          h('em', { text: 'Self / unresolved' }),
+          ' (missing descendants cannot be told apart from true self samples).'
+        )
+      );
+    }
+  }
+
+  function renderToolbar() {
+    const p = state.profile;
+    $('back-btn').disabled = !state.history.length;
+    $('reset-btn').disabled = !p;
+    $('tab-flame').setAttribute('aria-selected', String(state.view === 'flame'));
+    const st = $('tab-sandwich');
+    st.hidden = !state.sandwich;
+    st.setAttribute('aria-selected', String(state.view === 'sandwich'));
+    $('tab-sandwich-name').textContent = state.sandwich ? state.sandwich.symbol : '';
+    const crumb = $('breadcrumb');
+    crumb.replaceChildren();
+    if (p && state.view === 'flame') {
+      const z = state.flame.zoom || p.root;
+      if (z !== p.root) {
+        crumb.append(h('span', { class: 'muted', text: 'Zoom: ' }), h('span', { class: 'mono', title: z.name, text: z.name }), h('span', { class: 'muted', text: ' · ' + pctOf(z.total, p.total) }));
+      }
+    }
+    setStatus(zoomStatus());
+  }
+
+  function renderViews() {
+    const p = state.profile;
+    $('empty-state').hidden = !!p;
+    $('flame-view').hidden = !p || state.view !== 'flame';
+    $('sandwich-view').hidden = !p || state.view !== 'sandwich';
+    if (!p) return;
+    if (state.view === 'flame') {
+      flameView.zoom = state.flame.zoom || p.root;
+      flameView.draw();
+    } else if (state.sandwich) {
+      renderCenter();
+      callersView.draw();
+      calleesView.draw();
+    }
+  }
+
+  function renderCenter() {
+    const p = state.profile;
+    const agg = state.sandwich.agg;
+    const box = $('sandwich-center');
+    const segs = ctxSegments(agg.ctxW);
+    const bar = h('div', { class: 'cb-bar' + (segs.length > 1 ? ' mixed' : '') });
+    let tot = 0;
+    for (const s of segs) tot += s[1];
+    for (const s of segs) bar.append(h('span', { style: 'background:' + (state.colorMode === 'context' ? s[0] : '#cbd5e1') + ';flex:' + s[1] / tot }));
+    box.replaceChildren(
+      h('div', { class: 'cb-top' }, h('span', { class: 'cb-name mono', id: 'center-name', text: agg.symbol }), h('span', { class: 'cb-stats', id: 'center-total', text: fmt(agg.total) + ' · ' + LF.formatPct(agg.pct) + ' of profile · self ' + fmt(agg.self) })),
+      bar,
+      h(
+        'div',
+        { class: 'cb-ctx', id: 'center-contexts' },
+        segs.length > 1 ? h('span', { class: 'mixed-flag' }, h('span', { class: 'swatch mixed' }), 'Mixed:') : null,
+        segs.map((s) => h('span', { class: 'cb-ctx-item' }, ctxChip(s[2]), ' ' + fmt(s[1])))
+      )
+    );
+    $('callers-empty').hidden = agg.callers.children.length > 0;
+    $('callees-empty').hidden = agg.callees.children.length > 0;
+    $('callees-empty').textContent = agg.self > 0 ? 'No callees: all ' + fmt(agg.self) + ' samples end at the center.' : 'No callees.';
+  }
+
+  function renderLegend() {
+    const box = $('legend-body');
+    const p = state.profile;
+    const sum = p && p.contextSummary;
+    const total = p ? p.total : 0;
+    const rows = LF.CONTEXT_ORDER.map((k) => {
+      const c = LF.CONTEXTS[k];
+      return h('li', null, h('span', { class: 'swatch', style: 'background:' + c.color }), h('span', { class: 'lg-label', text: c.label }), sum ? h('span', { class: 'lg-val mono', text: pctOf(sum[k], total) }) : null);
+    });
+    rows.push(h('li', null, h('span', { class: 'swatch mixed' }), h('span', { class: 'lg-label', text: 'Mixed (aggregated)' })));
+    if (p && p.format === 'svg') rows.push(h('li', null, h('span', { class: 'swatch unresolved' }), h('span', { class: 'lg-label', text: 'Self / unresolved' })));
+    rows.push(h('li', null, h('span', { class: 'swatch', style: 'background:' + MATCH_COLOR }), h('span', { class: 'lg-label', text: state.colorMode === 'context' ? 'Search match (outline)' : 'Search match' })));
+    box.replaceChildren(
+      h('p', { class: 'muted small', text: state.colorMode === 'context' ? 'Frames are colored by execution context, classified along each original path. Percentages are self weight.' : 'Standard colors' + (p && p.format === 'svg' ? ' (original SVG fills)' : '') + '. Switch to Context colors to color by execution context.' }),
+      h('ul', { class: 'legend' }, rows),
+      h('p', { class: 'muted small', text: 'Rules: x86-64. Kernel annotations establish the domain only; missing annotations never prove user space. Inferred labels name their rule or the inherited boundary.' })
+    );
+    $('color-standard').setAttribute('aria-pressed', String(state.colorMode === 'standard'));
+    $('color-context').setAttribute('aria-pressed', String(state.colorMode === 'context'));
+  }
+
+  function renderWarnings() {
+    const panel = $('warnings-panel');
+    const box = $('warnings-body');
+    const p = state.profile;
+    box.replaceChildren();
+    if (!p) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    if (!p.warnings.length) {
+      box.append(h('p', { class: 'muted small', text: 'No import warnings.' }));
+    }
+    for (const w of p.warnings) {
+      const head = h('span', null, h('span', { class: 'lvl ' + w.level, text: w.level }), ' ' + w.message);
+      box.append(w.details.length ? h('details', { class: 'warning' }, h('summary', null, head), h('ul', { class: 'mono small' }, w.details.map((d) => h('li', { text: d })))) : h('div', { class: 'warning' }, head));
+    }
+    const li = state.lastImport;
+    if (li) {
+      box.append(h('p', { class: 'muted small', id: 'import-timing', text: 'Imported ' + fmt(li.bytes) + ' bytes in ' + li.totalMs.toFixed(0) + ' ms (parse ' + li.parseMs.toFixed(0) + ' ms, render ' + li.renderMs.toFixed(0) + ' ms).' }));
+    }
+  }
+
+  function renderAll() {
+    renderInfo();
+    renderBanners();
+    renderToolbar();
+    renderViews();
+    renderSearch();
+    renderOccurrences();
+    renderDetails();
+    renderLegend();
+    renderWarnings();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Import
+   * ------------------------------------------------------------------ */
+
+  function showError(fileName, e) {
+    const isImport = e && e.name === 'ImportError';
+    state.error = {
+      fileName,
+      message: isImport ? e.message : 'Unexpected error while importing: ' + (e && e.message ? e.message : String(e)),
+      details: isImport ? e.details : [],
+      hint: isImport ? e.hint : 'This is a bug in LightFlame; the file may still be valid.',
+    };
+    renderBanners();
+  }
+
+  function setProfile(p) {
+    state.profile = p;
+    state.view = 'flame';
+    state.flame = { zoom: p.root, selected: null };
+    state.sandwich = null;
+    state.history = [];
+    state.error = null;
+    state.search = { query: '', exact: $('search-exact').checked, result: null, shown: 200, activeId: -1, symbolSet: null };
+    $('search-input').value = '';
+    flameView.setRoot(p.root, p.maxDepth);
+    flameView.selfGaps = p.format === 'svg';
+    callersView.setRoot(null, 0);
+    calleesView.setRoot(null, 0);
+    hideTooltip();
+    document.title = p.fileName + ' · LightFlame';
+    renderAll();
+  }
+
+  function importBytes(fileName, bytes) {
+    const t0 = performance.now();
+    let p;
+    try {
+      p = LF.importBytes(fileName, bytes, { domParser: new DOMParser() });
+    } catch (e) {
+      state.importSeq++;
+      showError(fileName, e);
+      return false;
+    }
+    state.importSeq++;
+    const t1 = performance.now();
+    setProfile(p);
+    const t2 = performance.now();
+    state.lastImport = { fileName, bytes: bytes.byteLength, parseMs: t1 - t0, renderMs: t2 - t1, totalMs: t2 - t0 };
+    renderWarnings();
+    return true;
+  }
+
+  async function importFile(file) {
+    if (!file) return false;
+    let bytes;
+    try {
+      bytes = await file.arrayBuffer();
+    } catch (e) {
+      state.importSeq++;
+      showError(file.name, new LF.ImportError('The file could not be read: ' + e.message));
+      return false;
+    }
+    return importBytes(file.name, bytes);
+  }
+
+  function importFiles(files) {
+    if (!files || !files.length) return;
+    if (files.length > 1) {
+      state.importSeq++;
+      showError(files.length + ' files', new LF.ImportError('Drop or choose exactly one file at a time.', Array.from(files, (f) => f.name)));
+      return;
+    }
+    importFile(files[0]);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Wiring
+   * ------------------------------------------------------------------ */
+
+  function init() {
+    loadPrefs();
+    flameView = new FlameCanvas({ scroller: $('flame-scroller'), canvas: $('flame-canvas'), orientation: 'up', styleOf: flameStyle, onHover: hoverMain, onClick: clickMain });
+    callersView = new FlameCanvas({ scroller: $('callers-scroller'), canvas: $('callers-canvas'), orientation: 'up', skipRoot: true, styleOf: trieStyle, onHover: hoverTrie('callers'), onClick: (hit, e, v) => { if (state.sandwich) state.sandwich.selectedSide = 'callers'; clickTrie('callers')(hit, e, v); } });
+    calleesView = new FlameCanvas({ scroller: $('callees-scroller'), canvas: $('callees-canvas'), orientation: 'down', skipRoot: true, styleOf: trieStyle, onHover: hoverTrie('callees'), onClick: (hit, e, v) => { if (state.sandwich) state.sandwich.selectedSide = 'callees'; clickTrie('callees')(hit, e, v); } });
+
+    const fileInput = $('file-input');
+    $('open-btn').addEventListener('click', () => fileInput.click());
+    $('empty-open-btn').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      importFiles(fileInput.files);
+      fileInput.value = '';
+    });
+    const loadExample = () => importBytes('example.folded', new TextEncoder().encode(LF.EXAMPLE_FOLDED).buffer);
+    $('example-btn').addEventListener('click', loadExample);
+    $('empty-example-btn').addEventListener('click', loadExample);
+
+    // Drag and drop anywhere in the window.
+    let dragDepth = 0;
+    const overlay = $('drop-overlay');
+    const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+    window.addEventListener('dragenter', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      overlay.hidden = false;
+    });
+    window.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    });
+    window.addEventListener('dragleave', (e) => {
+      if (!hasFiles(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) overlay.hidden = true;
+    });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      overlay.hidden = true;
+      if (e.dataTransfer) importFiles(e.dataTransfer.files);
+    });
+
+    // Search
+    const input = $('search-input');
+    input.addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(runSearch, 180);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runSearch();
+      if (e.key === 'ArrowDown') {
+        const first = document.querySelector('#search-results .result-main');
+        if (first) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    });
+    $('search-exact').addEventListener('change', runSearch);
+    $('search-clear').addEventListener('click', () => {
+      input.value = '';
+      runSearch();
+      input.focus();
+    });
+
+    // View controls
+    $('back-btn').addEventListener('click', goBack);
+    $('reset-btn').addEventListener('click', resetZoom);
+    $('tab-flame').addEventListener('click', showFlame);
+    $('tab-sandwich').addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'tab-sandwich-close') return;
+      if (state.sandwich && state.view !== 'sandwich') {
+        pushHistory();
+        state.view = 'sandwich';
+        renderAll();
+      }
+    });
+    $('tab-sandwich-close').addEventListener('click', (e) => {
+      e.stopPropagation();
+      pushHistory();
+      state.sandwich = null;
+      state.view = 'flame';
+      renderAll();
+    });
+    $('sandwich-center').addEventListener('click', () => {
+      if (!state.sandwich) return;
+      callersView.zoom = state.sandwich.agg.callers;
+      calleesView.zoom = state.sandwich.agg.callees;
+      state.sandwich.selected = null;
+      renderDetails();
+      scheduleDraw();
+    });
+
+    // Colors
+    const setColor = (mode) => {
+      state.colorMode = mode;
+      savePref('colorMode', mode);
+      renderLegend();
+      if (state.view === 'sandwich' && state.sandwich) renderCenter();
+      scheduleDraw();
+    };
+    $('color-standard').addEventListener('click', () => setColor('standard'));
+    $('color-context').addEventListener('click', () => setColor('context'));
+
+    // Bootlin version: select from the list or type a tag such as v6.6.
+    const ver = $('bootlin-version');
+    ver.value = state.bootlinVersion;
+    const applyVersion = () => {
+      const v = ver.value.trim();
+      const ok = LF.bootlin.validVersion(v);
+      ver.classList.toggle('invalid', !ok);
+      $('version-error').hidden = ok;
+      if (ok) {
+        state.bootlinVersion = v;
+        savePref('bootlinVersion', v);
+        // Update the open lookup in place so a manually edited symbol is kept.
+        for (const el of document.querySelectorAll('.bl-ver')) el.textContent = ' · Bootlin version ' + v;
+        const sym = $('bootlin-symbol');
+        if (sym) sym.dispatchEvent(new Event('input'));
+      }
+    };
+    ver.addEventListener('input', applyVersion);
+    ver.addEventListener('change', applyVersion);
+
+    // Keyboard
+    window.addEventListener('keydown', (e) => {
+      const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+      if (e.key === '/' && !typing) {
+        e.preventDefault();
+        input.focus();
+        input.select();
+      } else if (e.key === 'Escape') {
+        hideTooltip();
+      } else if ((e.key === 'Backspace' && !typing) || (e.altKey && e.key === 'ArrowLeft')) {
+        if (state.history.length) {
+          e.preventDefault();
+          goBack();
+        }
+      }
+    });
+
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => scheduleDraw());
+      ro.observe($('views'));
+    } else {
+      window.addEventListener('resize', scheduleDraw);
+    }
+    renderAll();
+  }
+
+  // Test and automation hooks (no effect on normal use).
+  window.LightFlameApp = {
+    state,
+    importBytes,
+    importFile,
+    focusNode,
+    openSandwich,
+    showFlame,
+    goBack,
+    resetZoom,
+    runSearch,
+    views: () => ({ flameView, callersView, calleesView }),
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>

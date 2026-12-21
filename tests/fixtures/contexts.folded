@@ -1,0 +1,3 @@
+proc;main;work;entry_SYSCALL_64_after_hwframe;do_syscall_64;__x64_sys_read;ksys_read;asm_common_interrupt;common_interrupt;__common_interrupt;handle_edge_irq;handle_irq_event;__handle_irq_event_percpu;nic_irq_handler 5
+proc;main;work;entry_SYSCALL_64_after_hwframe;do_syscall_64;__x64_sys_read;ksys_read;vfs_read;copy_to_user 7
+proc;main;compute 11

@@ -1,0 +1,7 @@
+main;good 10
+main;bad_no_weight
+main;zero 0
+main;float 1.5
+;main;leading_empty 3
+main;;double 2
+main;also good 5

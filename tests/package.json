@@ -1,0 +1,15 @@
+{
+  "name": "lightflame-tests",
+  "private": true,
+  "description": "Test runner for lightflame.html (the viewer itself has no dependencies)",
+  "license": "MIT",
+  "scripts": {
+    "test": "node run.js",
+    "test:node": "node run.js --node-only",
+    "browsers": "playwright install chromium firefox",
+    "fixtures": "python3 fixtures/make_fixtures.py"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
+  }
+}

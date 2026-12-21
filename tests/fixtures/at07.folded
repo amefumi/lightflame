@@ -1,0 +1,6 @@
+main;parent_function_with_a_rather_long_name_for_truncation;child_a 60
+main;parent_function_with_a_rather_long_name_for_truncation;child_b 30
+main;parent_function_with_a_rather_long_name_for_truncation;tiny_child 10
+main;std::vector<int>::push_back(int const&) 150
+main;sibling;a&b 40
+main;other_work 960
