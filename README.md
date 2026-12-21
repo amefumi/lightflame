@@ -15,9 +15,14 @@ framework or network access, and your profile never leaves the browser.
 
 ## Quick start
 
+Use it online at **https://amefumi.github.io/lightflame/**, or offline:
+
 1. Download [`lightflame.html`](lightflame.html).
 2. Open it in a current Chromium-based browser or Firefox (double-click works; `file://` is fine).
 3. Drop a `.svg` or `.folded` file on the page, or click **Open…**. Click **Example** to try the built-in sample.
+
+The hosted page is the same file. It still reads and analyzes your profile
+inside your browser; nothing is uploaded to GitHub or anywhere else.
 
 To produce input from a perf recording with Brendan Gregg's
 [FlameGraph](https://github.com/brendangregg/FlameGraph) scripts:
@@ -144,6 +149,7 @@ empty graph after a "successful" import.
 
 ```
 lightflame.html            the viewer: HTML, CSS, core and UI scripts in one file
+index.html                 redirect to lightflame.html for GitHub Pages
 tests/run.js               test runner (Node + Playwright)
 tests/unit.test.js         unit tests: parsing, search, aggregation, contexts, Bootlin
 tests/harness.js           tiny test harness used in Node and in the browser
