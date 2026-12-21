@@ -1,6 +1,6 @@
-# Real profiles stay local: they can reveal hosts, workloads and private code.
-samples/*
-!samples/README.md
+# Local notes about the samples (they contain local paths)
+samples/PROVENANCE.md
+samples/TEST-REPORT.md
 
 # Test tooling and output
 tests/node_modules/

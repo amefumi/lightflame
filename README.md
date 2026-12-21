@@ -8,10 +8,10 @@ FlameGraph SVG or a folded stack file, and LightFlame lets you:
 - see whether frames ran in user space, a system call, HardIRQ, SoftIRQ or other kernel work
 - jump to the kernel symbol in [Bootlin Elixir](https://elixir.bootlin.com/)
 
-The whole tool is one HTML file. It runs from disk with no server, build step,
-framework or network access, and your profile never leaves the browser.
+The whole tool is one HTML file. It runs from disk with no server, build step
+or framework, and your profile never leaves the browser.
 
-![Flame graph with context colors and search results](docs/images/flame-graph.png)
+![Flame graph of a real RX worker core profile in context colors, with net_rx_action matches highlighted](docs/images/flame-graph.png)
 
 ## Quick start
 
@@ -19,7 +19,11 @@ Use it online at **https://amefumi.github.io/lightflame/**, or offline:
 
 1. Download [`lightflame.html`](lightflame.html).
 2. Open it in a current Chromium-based browser or Firefox (double-click works; `file://` is fine).
-3. Drop a `.svg` or `.folded` file on the page, or click **Open…**. Click **Example** to try the built-in sample.
+3. Drop a `.svg` or `.folded` file on the page, or click **Open…**.
+
+**Example** loads a random real profile from [`samples/`](samples/) on the
+hosted page (click again for another one). Opened from disk it loads a small
+built-in example instead, since a local page cannot read other local files.
 
 The hosted page is the same file. It still reads and analyzes your profile
 inside your browser; nothing is uploaded to GitHub or anywhere else.
@@ -68,7 +72,7 @@ end at the function are shown as its self weight. A list of the individual
 paths stays available, because merged totals cannot show which caller went with
 which callee. Callers that were interrupted rather than calling are marked.
 
-![Sandwich view](docs/images/sandwich.png)
+![Sandwich view of tcp_data_queue, called both from SoftIRQ packet processing and from the recvmsg backlog in a system call](docs/images/sandwich.png)
 
 **Execution contexts.** **Context colors** classifies each frame along its
 original root-to-leaf path:
@@ -124,65 +128,9 @@ Weight a parent has beyond its visible children is shown as **Self /
 unresolved**: missing descendants and true self samples cannot be told apart.
 The original SVG colors are kept in standard color mode.
 
-## Privacy and safety
-
-- Files are read and analyzed in the page. Nothing is uploaded, and no external script, font or image is loaded.
-- A Content-Security-Policy blocks network access from the page. The only external navigation is the Bootlin link you click, which sends only the version and the symbol.
-- Imported SVG markup is never inserted into the page. Embedded scripts, event handlers and links are reported and ignored, and all labels are rendered as text.
-- Only two preferences are stored in `localStorage`: the Bootlin version and the color mode.
-
-## Errors and warnings
-
-Empty, malformed and unsupported files get an explanation, and invalid folded
-lines are listed by line number. The viewer refuses these inputs:
-
-- binary `perf.data`
-- gzip files
-- raw `perf script` output
-- JSON profiles
-- differential folded files
-
-A failed import keeps the previous profile open. A file is never shown as an
-empty graph after a "successful" import.
-
 ## Development
 
-```
-lightflame.html            the viewer: HTML, CSS, core and UI scripts in one file
-index.html                 redirect to lightflame.html for GitHub Pages
-tests/run.js               test runner (Node + Playwright)
-tests/unit.test.js         unit tests: parsing, search, aggregation, contexts, Bootlin
-tests/harness.js           tiny test harness used in Node and in the browser
-tests/oracle.py            independent expectations for real profiles in samples/
-tests/fixtures/            synthetic fixtures and their generator
-samples/                   put real profiles here (ignored by git)
-docs/TESTING.md            acceptance results, performance and known limitations
-```
-
-`lightflame.html` is the source; there is nothing to build. The script with
-`id="lightflame-core"` holds parsing, the call tree, search, aggregation,
-contexts and Bootlin helpers and has no DOM dependency. The script with
-`id="lightflame-ui"` holds the canvas renderer and interface.
-
-Run the tests:
-
-```sh
-cd tests
-npm install
-npx playwright install chromium firefox
-node run.js                                    # everything, in Chromium and Firefox
-node run.js --node-only                        # core unit tests only, no browser
-node run.js --flamegraph=/path/to/FlameGraph   # also check real flamegraph.pl output
-```
-
-The runner loads `lightflame.html` from `file://` and runs:
-
-- the unit tests in Node and in each browser
-- acceptance tests AT-01 to AT-09 through the real UI
-- every profile in `samples/` against `tests/oracle.py`
-
-It blocks all network traffic and writes `tests/output/report.md`. The latest
-results are summarized in [docs/TESTING.md](docs/TESTING.md).
+Please use a coding agent for further development.
 
 ## Limitations
 

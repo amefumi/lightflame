@@ -1,14 +1,23 @@
 # samples/
 
-Put real profiles here for functional testing: FlameGraph `.svg` files from
-`flamegraph.pl` and/or `.folded` files from `stackcollapse-perf.pl`. Paired
-files from the same capture should share a stem (`run.svg` and `run.folded`),
-and a `--kernel` annotated copy of a folded file can be named `run.kernel.folded`.
+Real Linux `perf` profiles used as examples and for functional testing:
+FlameGraph `.svg` files written by `flamegraph.pl` and `.folded` files from
+`stackcollapse-perf.pl`. Files from the same capture share a stem
+(`run.svg`, `run.folded`); `*.kernel.folded` is the same capture folded with
+`stackcollapse-perf.pl --kernel`, so it keeps `_[k]` annotations.
 
-Everything in this directory except this README is ignored by git. Real
-profiles reveal host names, process names, kernel builds and private symbols,
-so they stay out of the repository. The viewer never reads this directory; the
-test runner enumerates it (`node tests/run.js`) and derives expectations for each
-file with `tests/oracle.py`.
+[`index.json`](index.json) lists the files with a short description. When
+LightFlame is served over http(s) (for example on GitHub Pages), the **Example**
+button loads one of them at random. Opened from disk, it uses the small
+built-in example instead, because browsers do not let a local page read other
+local files.
 
-Keep the originals unchanged.
+`node tests/run.js` checks every file listed here against independent
+expectations from `tests/oracle.py`, and checks that `index.json` matches the
+directory. To add a sample, copy the file here unchanged and add an entry to
+`index.json`.
+
+The SVGs embed the interactive script that `flamegraph.pl` writes into every
+flame graph; that script is part of Brendan Gregg's
+[FlameGraph](https://github.com/brendangregg/FlameGraph) (CDDL-1.0), not of
+LightFlame. LightFlame never runs it.

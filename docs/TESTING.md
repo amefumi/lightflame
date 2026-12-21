@@ -21,8 +21,9 @@ Rerun everything with `node tests/run.js`
 | Suite | Chromium | Firefox | Node (core only) |
 |---|---|---|---|
 | Unit tests (`tests/unit.test.js`) | 37 pass | 37 pass | 29 pass, 8 skipped (SVG tests need `DOMParser`) |
-| Acceptance AT-01 to AT-09 (real UI) | 9 pass | 9 pass | — |
+| Acceptance AT-01 to AT-09 and AT-11 (real UI) | 10 pass | 10 pass | — |
 | AT-10 on 10 real samples | 10 pass | 10 pass | — |
+| `samples/index.json` matches the sample files | — | — | pass |
 
 Unit tests cover parsing (folded and SVG), path selection and search coverage,
 aggregation, context propagation and Bootlin URL construction. One unit test
@@ -46,13 +47,14 @@ a dialog, makes any network request, or shows `null`, `undefined` or `NaN`.
 | AT-08 | `main` and `work` are User space; `entry_SYSCALL_64_after_hwframe…ksys_read` is System call; the nested interrupt path is HardIRQ; sibling `vfs_read` returns to System call. Pixel colors match, and the inferred rule is named in the details. | Pass | Pass |
 | AT-09 | Empty file, malformed XML, invalid folded (with line numbers) and a non-flamegraph SVG are refused with actionable messages and no graph. An SVG with `<script>`, `onload`, `<image>`, `<foreignObject>` and a link opens as data: nothing runs, nothing is mounted, no request is made, and an `<img …>` frame name shows as text. After a failure the previous profile stays open. A partly invalid file opens and lists the skipped lines by number. A later valid file opens. Dropping two files is refused; dropping one opens it. | Pass | Pass |
 | AT-10 | All real samples, below. | Pass | Pass |
+| AT-11 | **Example** button (added after release 1 scope). Opened from disk, it loads the built-in example and explains why. On a fake https origin served from the repository, as on GitHub Pages, the site root redirects to the viewer. Three clicks then load three listed samples, each different from the previous one, and the notice names the file. Only the same origin is contacted. | Pass | Pass |
 
 ## AT-10: real samples
 
-Ten real profiles from the project owner's perf captures were used. They are not
-in the repository (see [samples/README.md](../samples/README.md)), so they are
-identified here by ID and a generic description. Expectations were derived
-independently by [tests/oracle.py](../tests/oracle.py). It reads the folded lines
+Ten real profiles from the project owner's perf captures are in
+[samples/](../samples/) and listed in [samples/index.json](../samples/index.json).
+Below they are referred to as S1–S10. Expectations were derived independently by
+[tests/oracle.py](../tests/oracle.py). It reads the folded lines
 directly, or the SVG titles and geometry, and rebuilds SVG ancestry by midpoint
 containment, not the viewer's interval sweep.
 
@@ -69,18 +71,18 @@ For each file, the runner checks:
 
 Every check matched in both browsers.
 
-| ID | Input | Size | Total weight | Frames | Symbol | Paths | Coverage (= aggregate center) | Context of all occurrences |
+| ID | File | Size | Total weight | Frames | Symbol | Paths | Coverage (= aggregate center) | Context of all occurrences |
 |---|---|---|---|---|---|---|---|---|
-| S1 | folded: TCP receive benchmark, client process | 4,171,314 B | 704,779,558,855 | 25,854 | `net_rx_action` | 442 | 422,277,124,190 | SoftIRQ |
-| S2 | SVG of S1 | 1,218,593 B | 704,779,558,855 | 6,126 | `net_rx_action` | 133 | 415,076,144,630 | SoftIRQ |
-| S3 | folded: GPU collective benchmark, shared TX worker core | 1,951,009 B | 192,913,651,790 | 15,136 | `net_rx_action` | 354 | 111,534,797,329 | SoftIRQ |
-| S4 | SVG of S3 | 2,694,906 B | 192,913,651,790 | 13,597 | `net_rx_action` | 321 | 111,017,898,736 | SoftIRQ |
-| S5 | folded: GPU collective benchmark, RX worker core | 961,187 B | 95,038,987,149 | 7,600 | `net_rx_action` | 177 | 41,186,591,182 | SoftIRQ |
-| S6 | folded with `_[k]` (`stackcollapse-perf.pl --kernel` on S5's `perf script` output) | 1,136,067 B | 95,038,987,149 | 7,600 | `net_rx_action_[k]` | 177 | 41,186,591,182 | SoftIRQ |
-| S7 | SVG of S5 | 1,236,048 B | 95,038,987,149 | 6,204 | `net_rx_action` | 152 | 40,993,011,737 | SoftIRQ |
-| S8 | folded: proxy thread core, mostly user space | 228,519 B | 237,462,461,969 | 1,877 | `net_rx_action` | 42 | 3,141,441,236 | SoftIRQ |
-| S9 | SVG of S8 | 182,081 B | 237,462,461,969 | 848 | `net_rx_action` | 19 | 2,683,641,934 | SoftIRQ |
-| S10 | SVG only: older capture, mostly user space | 38,072 B | 237,743,576,766 | 121 | `do_syscall_64` | 1 | 79,621,854 | System call |
+| S1 | `devmem-kperf-client-4c4t4s.folded` | 4,171,314 B | 704,779,558,855 | 25,854 | `net_rx_action` | 442 | 422,277,124,190 | SoftIRQ |
+| S2 | `devmem-kperf-client-4c4t4s.svg` (SVG of S1) | 1,218,593 B | 704,779,558,855 | 6,126 | `net_rx_action` | 133 | 415,076,144,630 | SoftIRQ |
+| S3 | `tcpx-csb-sharedworker-core31.folded` | 1,951,009 B | 192,913,651,790 | 15,136 | `net_rx_action` | 354 | 111,534,797,329 | SoftIRQ |
+| S4 | `tcpx-csb-sharedworker-core31.svg` (SVG of S3) | 2,694,906 B | 192,913,651,790 | 13,597 | `net_rx_action` | 321 | 111,017,898,736 | SoftIRQ |
+| S5 | `tcpx-allreduce-rxworker-core119.folded` | 961,187 B | 95,038,987,149 | 7,600 | `net_rx_action` | 177 | 41,186,591,182 | SoftIRQ |
+| S6 | `tcpx-allreduce-rxworker-core119.kernel.folded` (S5 folded with `--kernel`) | 1,136,067 B | 95,038,987,149 | 7,600 | `net_rx_action_[k]` | 177 | 41,186,591,182 | SoftIRQ |
+| S7 | `tcpx-allreduce-rxworker-core119.svg` (SVG of S5) | 1,236,048 B | 95,038,987,149 | 6,204 | `net_rx_action` | 152 | 40,993,011,737 | SoftIRQ |
+| S8 | `tcpx-allreduce-proxy-core1.folded` (mostly user space) | 228,519 B | 237,462,461,969 | 1,877 | `net_rx_action` | 42 | 3,141,441,236 | SoftIRQ |
+| S9 | `tcpx-allreduce-proxy-core1.svg` (SVG of S8) | 182,081 B | 237,462,461,969 | 848 | `net_rx_action` | 19 | 2,683,641,934 | SoftIRQ |
+| S10 | `nccl-tcpx-txcore0-2026may.svg` (SVG only, mostly user space) | 38,072 B | 237,743,576,766 | 121 | `do_syscall_64` | 1 | 79,621,854 | System call |
 
 Weights are perf event periods, not sample counts, so totals reach 10^11. They
 stay well below 2^53 and are exact.
@@ -109,16 +111,16 @@ All timings are in milliseconds, Chromium / Firefox:
 
 | ID | Size | Frames | Import | Search | Aggregate |
 |---|---|---|---|---|---|
-| S1 (largest folded) | 4.2 MB | 25,854 | 140 / 135 | 8.4 / 15 | 42 / 63 |
-| S4 (largest SVG) | 2.7 MB | 13,597 | 434 / 413 | 9.4 / 10 | 40 / 49 |
-| S2 | 1.2 MB | 6,126 | 229 / 206 | 5.7 / 8 | 36 / 48 |
-| S7 | 1.2 MB | 6,204 | 214 / 210 | 6.2 / 9 | 32 / 51 |
-| S3 | 2.0 MB | 15,136 | 107 / 77 | 8.8 / 14 | 48 / 52 |
-| S5 | 0.96 MB | 7,600 | 81 / 53 | 8.5 / 10 | 37 / 48 |
-| S6 | 1.1 MB | 7,600 | 78 / 59 | 7.8 / 9 | 36 / 50 |
-| S8 | 0.23 MB | 1,877 | 52 / 33 | 2.6 / 5 | 29 / 30 |
-| S9 | 0.18 MB | 848 | 91 / 53 | 2.3 / 2 | 21 / 16 |
-| S10 | 0.04 MB | 121 | 52 / 26 | 0.4 / 1 | 14 / 19 |
+| S1 (largest folded) | 4.2 MB | 25,854 | 134 / 118 | 8.6 / 17 | 55 / 61 |
+| S4 (largest SVG) | 2.7 MB | 13,597 | 433 / 408 | 8.7 / 9 | 38 / 45 |
+| S2 | 1.2 MB | 6,126 | 224 / 209 | 5.8 / 8 | 37 / 51 |
+| S7 | 1.2 MB | 6,204 | 227 / 214 | 6.2 / 9 | 29 / 43 |
+| S3 | 2.0 MB | 15,136 | 97 / 77 | 8.0 / 15 | 46 / 52 |
+| S5 | 0.96 MB | 7,600 | 87 / 54 | 7.5 / 9 | 37 / 45 |
+| S6 | 1.1 MB | 7,600 | 83 / 65 | 7.4 / 12 | 37 / 71 |
+| S8 | 0.23 MB | 1,877 | 45 / 32 | 2.6 / 7 | 23 / 32 |
+| S9 | 0.18 MB | 848 | 70 / 52 | 1.4 / 4 | 14 / 21 |
+| S10 | 0.04 MB | 121 | 41 / 25 | 0.4 / 1 | 13 / 18 |
 
 SVG import is dominated by XML parsing (about 0.15 ms per KB). Ancestry
 reconstruction sorts each row and sweeps it once (O(n log n)), and never compares
@@ -140,7 +142,7 @@ rectangles pairwise. A full redraw of the largest profiles takes 20–35 ms.
 - **Bootlin was not contacted.** The URL, link attributes and the new tab's URL were verified against a local stub.
 - **Drag and drop** was exercised with synthetic `DataTransfer` drop events; dragging from a desktop file manager was not automated.
 - **Only Chromium and Firefox on Linux, at device pixel ratio 1**, were tested. Safari, Windows/macOS builds and high-DPI rendering were not.
-- **The real samples are not in the public repository.** AT-10 is reproducible by placing profiles in `samples/` and running the suite.
+- **GitHub Pages itself** was not tested; AT-11 serves the repository from a fake https origin inside the browser instead.
 
 ## Running the tests
 

@@ -6,7 +6,8 @@
  *
  * 1. Unit tests in Node (core only; SVG tests need a DOMParser and are skipped).
  * 2. Unit tests inside lightflame.html in each browser (Playwright).
- * 3. Acceptance tests AT-01 … AT-09 through the real UI, opened from file://.
+ * 3. Acceptance tests AT-01 … AT-09 and AT-11 through the real UI, opened from
+ *    file:// (and, for AT-11, from a fake https origin served from the repo).
  * 4. AT-10: every .svg/.folded in samples/ against tests/oracle.py, plus paired
  *    folded/SVG comparisons and timings.
  * Every network request is blocked; Bootlin is stubbed so links can be checked offline.
@@ -26,6 +27,10 @@ const ROOT = path.resolve(__dirname, '..');
 const HTML = path.join(ROOT, 'lightflame.html');
 const FIX = path.join(__dirname, 'fixtures');
 const HARNESS = fs.readFileSync(path.join(__dirname, 'harness.js'), 'utf8');
+// A fake https origin answered from the repository files, to test the page as
+// it runs on GitHub Pages without any real network access.
+const SERVED_ORIGIN = 'https://lightflame.test/';
+const MIME = { '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.folded': 'text/plain', '.md': 'text/plain', '.png': 'image/png' };
 const UNIT = fs.readFileSync(path.join(__dirname, 'unit.test.js'), 'utf8');
 
 function parseArgs(argv) {
@@ -104,9 +109,10 @@ const ctxColor = { user: [96, 165, 250], syscall: [74, 222, 128], hardirq: [248,
 
 function makeEnv(browserName, context) {
   const external = [];
+  const served = [];
   const bootlin = [];
   const pageErrors = [];
-  return { browserName, context, external, bootlin, pageErrors };
+  return { browserName, context, external, served, bootlin, pageErrors };
 }
 
 async function freshPage(env) {
@@ -183,8 +189,39 @@ const near = (a, b) => a && b && a.every((v, i) => Math.abs(v - b[i]) <= 3);
 
 /* ------------------------------------------------------------------ */
 
+function readManifest() {
+  const f = path.join(ROOT, 'samples', 'index.json');
+  return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
+}
+
+/** samples/index.json must list exactly the sample files, with correct sizes. */
+function checkManifest() {
+  const rec = { id: 'samples/index.json', title: 'Sample manifest matches samples/', status: 'pass', failures: [], notes: [] };
+  const dir = path.join(ROOT, 'samples');
+  const m = readManifest();
+  if (!m) {
+    rec.status = 'skip';
+    rec.notes.push('no samples/index.json');
+    return rec;
+  }
+  const files = fs.readdirSync(dir).filter((f) => /\.(svg|folded)$/.test(f)).sort();
+  const listed = (m.samples || []).map((x) => x.file).sort();
+  if (JSON.stringify(files) !== JSON.stringify(listed)) rec.failures.push('files ' + JSON.stringify(files) + ' vs listed ' + JSON.stringify(listed));
+  for (const x of m.samples || []) {
+    const f = path.join(dir, x.file);
+    if (!fs.existsSync(f)) continue;
+    if (fs.statSync(f).size !== x.bytes) rec.failures.push(x.file + ': bytes ' + x.bytes + ' != ' + fs.statSync(f).size);
+    if (x.format !== (x.file.endsWith('.svg') ? 'svg' : 'folded')) rec.failures.push(x.file + ': wrong format');
+    if (!x.description) rec.failures.push(x.file + ': no description');
+  }
+  rec.notes.push(listed.length + ' samples listed');
+  if (rec.failures.length) rec.status = 'fail';
+  return rec;
+}
+
 async function acceptance(env) {
   const results = [];
+  const manifest = readManifest();
   const fx = fixturePath;
 
   async function at(id, title, fn) {
@@ -460,6 +497,43 @@ async function acceptance(env) {
     t.eq(env.external.length - reqBefore, 0, 'no network traffic');
   });
 
+  await at('AT-11', 'Example button: random sample when served, built-in example from disk', async (page, t) => {
+    const seqOf = () => page.evaluate(() => LightFlameApp.state.importSeq);
+    const clickExample = async () => {
+      const seq = await seqOf();
+      await page.click('#example-btn');
+      await page.waitForFunction((s) => LightFlameApp.state.importSeq > s, seq, { timeout: 60000 });
+      return page.evaluate(() => {
+        const s = LightFlameApp.state;
+        return { file: s.profile && s.profile.fileName, error: s.error && s.error.message, notice: s.notice };
+      });
+    };
+    let st = await clickExample();
+    t.eq(st.file, 'example.folded', 'opened from disk: built-in example');
+    t.ok(/Opened from disk/.test(st.notice || ''), 'explains why: ' + st.notice);
+    t.ok(await page.isVisible('#example-notice'), 'notice shown');
+    if (!manifest) {
+      t.note('no samples/index.json: served check not run');
+      return;
+    }
+    const servedBefore = env.served.length;
+    await page.goto(SERVED_ORIGIN);
+    await page.waitForURL(/lightflame\.html$/);
+    await page.waitForFunction(() => !!window.LightFlameApp);
+    const names = manifest.samples.map((x) => x.file);
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      st = await clickExample();
+      t.ok(names.includes(st.file), 'loaded a listed sample: ' + st.file);
+      t.ok(!st.error, 'no import error: ' + st.error);
+      t.ok(/^Random example: /.test(st.notice || '') && st.notice.includes(st.file), 'notice names the sample: ' + st.notice);
+      if (seen.length) t.ok(st.file !== seen[seen.length - 1], 'next click loads a different sample');
+      seen.push(st.file);
+    }
+    t.ok(env.served.slice(servedBefore).some((u) => u.endsWith('/samples/index.json')), 'manifest fetched from the same origin');
+    t.note('site root redirected to lightflame.html; picked ' + seen.join(', '));
+  });
+
   return results;
 }
 
@@ -687,6 +761,8 @@ function writeReport(args, report) {
   if (fails.length) L.push('', 'Failures:', '', ...fails.map((f) => '- ' + f));
   const skips = Object.entries(report.unit).flatMap(([k, v]) => v.filter((r) => r.status === 'skip').map((r) => k + ': ' + r.name + ' (' + r.reason + ')'));
   if (skips.length) L.push('', 'Skipped:', '', ...skips.map((f) => '- ' + f));
+  L.push('', '## Repository checks', '');
+  for (const r of report.repo || []) L.push('- ' + r.id + ': ' + r.status.toUpperCase() + ' — ' + r.failures.concat(r.notes).join('; '));
   L.push('', '## Acceptance tests', '', '| ID | Test | Browser | Result | Notes |', '|---|---|---|---|---|');
   for (const r of report.acceptance) {
     L.push('| ' + r.id + ' | ' + r.title + ' | ' + r.browser + ' | ' + r.status.toUpperCase() + ' | ' + r.failures.concat(r.notes).join('; ').replace(/\|/g, '\\|') + ' |');
@@ -762,6 +838,8 @@ async function main() {
 
   report.unit.node = await runNodeUnit(fixtures);
   let failed = report.unit.node.filter((r) => r.status === 'fail').length;
+  report.repo = [checkManifest()];
+  failed += report.repo.filter((r) => r.status === 'fail').length;
 
   let sampleFiles = [];
   let expectations = [];
@@ -803,6 +881,15 @@ async function main() {
       const env = makeEnv(name, context);
       await context.route(/^https?:\/\//, (route) => {
         const u = route.request().url();
+        if (u.startsWith(SERVED_ORIGIN)) {
+          env.served.push(u);
+          const rel = decodeURIComponent(new URL(u).pathname).replace(/^\/+/, '') || 'index.html';
+          const file = path.resolve(ROOT, rel);
+          if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+            return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+          }
+          return route.fulfill({ status: 200, contentType: MIME[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
+        }
         if (u.startsWith('https://elixir.bootlin.com/')) {
           env.bootlin.push(u);
           return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Bootlin stub</title>offline stub' });
@@ -838,6 +925,7 @@ async function main() {
 
   writeReport(args, report);
   const line = (k, v) => console.log((k + ':').padEnd(22) + v);
+  for (const r of report.repo) line(r.id, r.status.toUpperCase() + (r.failures.length ? ': ' + r.failures.join(' | ') : ' (' + r.notes.join('; ') + ')'));
   for (const [k, v] of Object.entries(report.unit)) {
     const s = summarize(v);
     line('unit ' + k, s.pass + ' pass, ' + s.fail + ' fail, ' + s.skip + ' skip');

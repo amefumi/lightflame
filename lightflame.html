@@ -8,8 +8,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
+<!-- Inline icon: the CSP blocks network images, so browsers must not fetch /favicon.ico. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fde68a'/%3E%3Cstop offset='.55' stop-color='%23fb923c'/%3E%3Cstop offset='1' stop-color='%23ef4444'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='16' height='16' rx='3' fill='url%28%23g%29'/%3E%3C/svg%3E">
 <title>LightFlame · perf flame graph viewer</title>
 <style>
 :root {
@@ -178,7 +180,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   <div class="brand"><span class="logo" aria-hidden="true"></span>LightFlame</div>
   <button type="button" class="btn" id="open-btn" title="Open a .svg or .folded file (or drop it anywhere)">Open…</button>
   <input type="file" id="file-input" accept=".svg,.folded,.txt,.collapsed,.stacks,.out,image/svg+xml,text/plain" hidden>
-  <button type="button" class="btn" id="example-btn" title="Load the small built-in example profile">Example</button>
+  <button type="button" class="btn" id="example-btn" title="Load a random sample profile (the built-in example when opened from disk)">Example</button>
   <div class="profile-info" id="profile-info"></div>
   <div class="seg" role="group" aria-label="Frame colors">
     <button type="button" id="color-standard" aria-pressed="true">Standard colors</button>
@@ -232,7 +234,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
           <p class="small">Files are read and analyzed locally in this page. Nothing is uploaded.</p>
           <div class="row">
             <button type="button" class="btn primary" id="empty-open-btn">Choose file…</button>
-            <button type="button" class="btn" id="empty-example-btn">Load example</button>
+            <button type="button" class="btn" id="empty-example-btn">Load a random example</button>
           </div>
         </div>
       </div>
@@ -1934,6 +1936,8 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     error: null,
     lastImport: null,
     importSeq: 0, // incremented after every import attempt
+    notice: null, // informational banner text, cleared on the next import
+    exampleLoading: false,
   };
 
   let flameView;
@@ -2563,6 +2567,17 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
         )
       );
     }
+    if (state.notice) {
+      add(box,
+        h(
+          'div',
+          { class: 'banner notice', id: 'example-notice' },
+          h('span', { id: 'example-notice-text', text: state.notice }),
+          ' ',
+          h('button', { type: 'button', class: 'btn small', onclick: () => { state.notice = null; renderBanners(); } }, 'Dismiss')
+        )
+      );
+    }
     const p = state.profile;
     if (p && p.format === 'svg') {
       add(box,
@@ -2716,6 +2731,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     state.sandwich = null;
     state.history = [];
     state.error = null;
+    state.notice = null;
     state.search = { query: '', exact: $('search-exact').checked, result: null, shown: 200, activeId: -1, symbolSet: null };
     $('search-input').value = '';
     flameView.setRoot(p.root, p.maxDepth);
@@ -2770,6 +2786,77 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   }
 
   /* ------------------------------------------------------------------ *
+   * Examples: a random profile from samples/ when served over http(s),
+   * the small built-in example when opened from disk.
+   * ------------------------------------------------------------------ */
+
+  const SAMPLES_DIR = 'samples/';
+  const SAMPLE_NAME_RE = /^[A-Za-z0-9._-]+\.(svg|folded)$/;
+  let sampleList = null;
+
+  function setNotice(text) {
+    state.notice = text;
+    renderBanners();
+  }
+
+  function setExampleBusy(busy) {
+    state.exampleLoading = busy;
+    for (const id of ['example-btn', 'empty-example-btn']) {
+      const b = $(id);
+      b.disabled = busy;
+      b.setAttribute('aria-busy', String(busy));
+    }
+  }
+
+  function loadBuiltinExample(reason) {
+    if (importBytes('example.folded', new TextEncoder().encode(LF.EXAMPLE_FOLDED).buffer)) {
+      setNotice(reason + ' Loaded the small built-in example instead.');
+    }
+  }
+
+  async function fetchSampleList() {
+    if (sampleList) return sampleList;
+    const r = await fetch(SAMPLES_DIR + 'index.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error('samples/index.json: HTTP ' + r.status);
+    const m = await r.json();
+    const list = (m && Array.isArray(m.samples) ? m.samples : []).filter((s) => s && typeof s.file === 'string' && SAMPLE_NAME_RE.test(s.file));
+    if (!list.length) throw new Error('samples/index.json lists no samples');
+    sampleList = list;
+    return list;
+  }
+
+  async function loadRandomExample() {
+    if (state.exampleLoading) return false;
+    if (location.protocol === 'file:') {
+      loadBuiltinExample('Opened from disk: sample profiles load only when LightFlame is served over http(s), for example on GitHub Pages.');
+      return true;
+    }
+    setExampleBusy(true);
+    try {
+      const list = await fetchSampleList();
+      const current = state.profile && state.profile.fileName;
+      const pool = list.length > 1 ? list.filter((s) => s.file !== current) : list;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      setNotice('Loading example ' + pick.file + (pick.bytes ? ' (' + fmt(pick.bytes) + ' bytes)' : '') + '…');
+      const r = await fetch(SAMPLES_DIR + encodeURIComponent(pick.file));
+      if (!r.ok) throw new Error(pick.file + ': HTTP ' + r.status);
+      const bytes = await r.arrayBuffer();
+      if (importBytes(pick.file, bytes)) {
+        setNotice('Random example: ' + pick.file + (pick.description ? ' — ' + pick.description : '') + '. Click Example again for another one.');
+      } else {
+        state.notice = null;
+        renderBanners();
+      }
+      return true;
+    } catch (e) {
+      loadBuiltinExample('Could not load the sample profiles (' + e.message + ').');
+      return false;
+    } finally {
+      setExampleBusy(false);
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
    * Wiring
    * ------------------------------------------------------------------ */
 
@@ -2786,9 +2873,8 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
       importFiles(fileInput.files);
       fileInput.value = '';
     });
-    const loadExample = () => importBytes('example.folded', new TextEncoder().encode(LF.EXAMPLE_FOLDED).buffer);
-    $('example-btn').addEventListener('click', loadExample);
-    $('empty-example-btn').addEventListener('click', loadExample);
+    $('example-btn').addEventListener('click', loadRandomExample);
+    $('empty-example-btn').addEventListener('click', loadRandomExample);
 
     // Drag and drop anywhere in the window.
     let dragDepth = 0;
@@ -2936,6 +3022,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     goBack,
     resetZoom,
     runSearch,
+    loadRandomExample,
     views: () => ({ flameView, callersView, calleesView }),
   };
 

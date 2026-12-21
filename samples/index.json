@@ -1,0 +1,65 @@
+{
+  "about": "Real Linux perf profiles bundled with LightFlame. The Example button loads one at random when the page is served over http(s); tests/run.js checks every file against tests/oracle.py.",
+  "samples": [
+    {
+      "file": "devmem-kperf-client-4c4t4s.folded",
+      "format": "folded",
+      "bytes": 4171314,
+      "description": "kperf devmem baseline run, client process: folded stacks (largest sample)"
+    },
+    {
+      "file": "devmem-kperf-client-4c4t4s.svg",
+      "format": "svg",
+      "bytes": 1218593,
+      "description": "kperf devmem baseline run, client process: FlameGraph SVG"
+    },
+    {
+      "file": "nccl-tcpx-txcore0-2026may.svg",
+      "format": "svg",
+      "bytes": 38072,
+      "description": "nccl-tests over TCPX, TX core 0 (May 2026): small FlameGraph SVG"
+    },
+    {
+      "file": "tcpx-allreduce-proxy-core1.folded",
+      "format": "folded",
+      "bytes": 228519,
+      "description": "NCCL allreduce over TCPX, proxy thread core, mostly user space: folded stacks"
+    },
+    {
+      "file": "tcpx-allreduce-proxy-core1.svg",
+      "format": "svg",
+      "bytes": 182081,
+      "description": "NCCL allreduce over TCPX, proxy thread core, mostly user space: FlameGraph SVG"
+    },
+    {
+      "file": "tcpx-allreduce-rxworker-core119.folded",
+      "format": "folded",
+      "bytes": 961187,
+      "description": "NCCL allreduce over TCPX, RX worker core: folded stacks, SoftIRQ-heavy"
+    },
+    {
+      "file": "tcpx-allreduce-rxworker-core119.kernel.folded",
+      "format": "folded",
+      "bytes": 1136067,
+      "description": "the same RX worker capture folded with --kernel (_[k] annotations)"
+    },
+    {
+      "file": "tcpx-allreduce-rxworker-core119.svg",
+      "format": "svg",
+      "bytes": 1236048,
+      "description": "NCCL allreduce over TCPX, RX worker core: FlameGraph SVG"
+    },
+    {
+      "file": "tcpx-csb-sharedworker-core31.folded",
+      "format": "folded",
+      "bytes": 1951009,
+      "description": "TCPX shared-worker run, CPU 31: folded stacks"
+    },
+    {
+      "file": "tcpx-csb-sharedworker-core31.svg",
+      "format": "svg",
+      "bytes": 2694906,
+      "description": "TCPX shared-worker run, CPU 31: FlameGraph SVG (largest SVG sample)"
+    }
+  ]
+}
