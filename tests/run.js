@@ -736,6 +736,46 @@ async function acceptance(env) {
     t.ok((await page.textContent('#hot-block')).includes('Open perf script output'), 'folded input explains what is needed');
   });
 
+  await at('AT-13', 'Samples menu and ?sample= links', async (page, t) => {
+    t.ok(!(await page.isVisible('#sample-select')), 'no Samples menu when opened from disk');
+    if (!manifest) {
+      t.note('no samples/index.json: served check not run');
+      return;
+    }
+    const loadedAfter = (before) => page.waitForFunction((b) => LightFlameApp.state.importSeq > b && !LightFlameApp.state.exampleLoading, before, { timeout: 60000 });
+    const perf = manifest.samples.find((x) => x.file.endsWith('.perf'));
+    const svg = manifest.samples.find((x) => x.file.endsWith('.svg'));
+    await page.goto(SERVED_ORIGIN + 'lightflame.html');
+    await page.waitForSelector('#sample-select', { state: 'visible' });
+    const opts = await page.$$eval('#sample-select option', (o) => o.map((x) => x.value).filter(Boolean));
+    t.eq(opts.slice().sort(), manifest.samples.map((x) => x.file).sort(), 'the menu lists every sample');
+    t.eq(await page.$$eval('#sample-select optgroup', (g) => g.map((x) => x.label)), ['perf script (Self by offset)', 'Folded stacks', 'FlameGraph SVG'], 'grouped by format');
+    const seq = await page.evaluate(() => LightFlameApp.state.importSeq);
+    await page.selectOption('#sample-select', perf.file);
+    await loadedAfter(seq);
+    const st = await page.evaluate(() => ({ file: LightFlameApp.state.profile.fileName, format: LightFlameApp.state.profile.format, notice: LightFlameApp.state.notice, menu: document.getElementById('sample-select').value, url: location.href }));
+    t.eq([st.file, st.format, st.menu], [perf.file, 'perf-script', ''], 'the chosen sample loads and the menu resets');
+    t.ok((st.notice || '').startsWith('Sample: ' + perf.file), 'notice names the sample: ' + st.notice);
+    t.eq(st.url, SERVED_ORIGIN + 'lightflame.html?sample=' + perf.file, 'the address names the sample');
+    // A shared link to the site root opens that sample.
+    await page.goto(SERVED_ORIGIN + '?sample=' + encodeURIComponent(svg.file));
+    await page.waitForURL(/lightflame\.html\?sample=/);
+    const opened = await page
+      .waitForFunction((f) => window.LightFlameApp && LightFlameApp.state.profile && LightFlameApp.state.profile.fileName === f, svg.file, { timeout: 60000 })
+      .then(() => true, () => false);
+    t.ok(opened, 'a ?sample= link to the site root opens ' + svg.file);
+    const own = await openFile(page, fx('example.folded'));
+    t.ok(own.ok, 'own file opens');
+    t.eq(await page.evaluate(() => location.search), '', 'opening your own file removes ?sample= from the address');
+    // An unknown name is explained and loads nothing.
+    await page.goto(SERVED_ORIGIN + 'lightflame.html?sample=nope.folded');
+    const explained = await page
+      .waitForFunction(() => window.LightFlameApp && /no sample named/i.test(LightFlameApp.state.notice || ''), null, { timeout: 30000 })
+      .then(() => true, () => false);
+    t.ok(explained, 'an unknown sample name is explained');
+    t.eq(await page.evaluate(() => LightFlameApp.state.profile), null, 'nothing is loaded for an unknown name');
+  });
+
   return results;
 }
 

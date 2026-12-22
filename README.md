@@ -25,8 +25,11 @@ Use the [hosted page](https://amefumi.github.io/lightflame/), or offline:
 3. Drop a `.svg`, `.folded` or `perf script` file on the page, or click **Open…**.
 
 **Example** loads a random real profile from [`samples/`](samples/) on the
-hosted page (click again for another one). One of them is `perf script`
-output, which shows Self by offset. Opened from disk it loads a small
+hosted page (click again for another one); the **Samples…** menu next to it
+picks a specific one. The address then names the sample, so a link such as
+[`?sample=devmem-iouring-client-1conn.perf`](https://amefumi.github.io/lightflame/?sample=devmem-iouring-client-1conn.perf)
+opens it directly. That sample is `perf script` output, which shows Self by
+offset. Opened from disk it loads a small
 built-in example instead, since a local page cannot read other local files.
 
 The hosted page is the same file. It still reads and analyzes your profile

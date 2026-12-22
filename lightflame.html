@@ -48,6 +48,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover:not([aria-disabled="true"]) { background: #1d4ed8; }
 .btn.small { padding: 2px 8px; font-size: 12px; }
+.sample-select { width: 104px; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 6px; background: #fff; cursor: pointer; }
+.sample-select:disabled { opacity: .45; cursor: not-allowed; }
 .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
 .seg button { border: 0; background: #fff; padding: 4px 10px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--border-strong); }
@@ -214,6 +216,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   <button type="button" class="btn" id="open-btn" title="Open a .svg, .folded or perf script file (or drop it anywhere)">Open…</button>
   <input type="file" id="file-input" accept=".svg,.folded,.perf,.script,.txt,.collapsed,.stacks,.out,image/svg+xml,text/plain" hidden>
   <button type="button" class="btn" id="example-btn" title="Load a random sample profile (the built-in example when opened from disk)">Example</button>
+  <select id="sample-select" class="sample-select" aria-label="Load a sample profile" title="Choose a sample profile to load" hidden><option value="">Samples…</option></select>
   <div class="profile-info" id="profile-info"></div>
   <div class="seg" role="group" aria-label="Frame colors">
     <button type="button" id="color-standard" aria-pressed="true">Standard colors</button>
@@ -3691,7 +3694,9 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
       showError(file.name, new LF.ImportError('The file could not be read: ' + e.message));
       return false;
     }
-    return importBytes(file.name, bytes);
+    const ok = importBytes(file.name, bytes);
+    if (ok) setSampleParam(null); // your own file: the address no longer names a sample
+    return ok;
   }
 
   function importFiles(files) {
@@ -3720,7 +3725,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 
   function setExampleBusy(busy) {
     state.exampleLoading = busy;
-    for (const id of ['example-btn', 'empty-example-btn']) {
+    for (const id of ['example-btn', 'empty-example-btn', 'sample-select']) {
       const b = $(id);
       b.disabled = busy;
       b.setAttribute('aria-busy', String(busy));
@@ -3730,18 +3735,63 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   function loadBuiltinExample(reason) {
     if (importBytes('example.folded', new TextEncoder().encode(LF.EXAMPLE_FOLDED).buffer)) {
       setNotice(reason + ' Loaded the small built-in example instead.');
+      setSampleParam(null);
     }
   }
 
-  async function fetchSampleList() {
-    if (sampleList) return sampleList;
-    const r = await fetch(SAMPLES_DIR + 'index.json', { cache: 'no-cache' });
-    if (!r.ok) throw new Error('samples/index.json: HTTP ' + r.status);
-    const m = await r.json();
-    const list = (m && Array.isArray(m.samples) ? m.samples : []).filter((s) => s && typeof s.file === 'string' && SAMPLE_NAME_RE.test(s.file));
-    if (!list.length) throw new Error('samples/index.json lists no samples');
-    sampleList = list;
-    return list;
+  let sampleListRequest = null;
+  /** samples/index.json, fetched once (the menu and a ?sample= link share the request). */
+  function fetchSampleList() {
+    if (sampleList) return Promise.resolve(sampleList);
+    if (!sampleListRequest) {
+      sampleListRequest = (async () => {
+        const r = await fetch(SAMPLES_DIR + 'index.json', { cache: 'no-cache' });
+        if (!r.ok) throw new Error('samples/index.json: HTTP ' + r.status);
+        const m = await r.json();
+        const list = (m && Array.isArray(m.samples) ? m.samples : []).filter((s) => s && typeof s.file === 'string' && SAMPLE_NAME_RE.test(s.file));
+        if (!list.length) throw new Error('samples/index.json lists no samples');
+        sampleList = list;
+        return list;
+      })().finally(() => {
+        sampleListRequest = null; // a failed request can be retried
+      });
+    }
+    return sampleListRequest;
+  }
+
+  /** Keep ?sample=<file> in the address bar in step with the loaded sample, so the link can be shared. */
+  function setSampleParam(file) {
+    if (location.protocol === 'file:') return;
+    try {
+      const u = new URL(location.href);
+      if (file) u.searchParams.set('sample', file);
+      else u.searchParams.delete('sample');
+      if (u.href !== location.href) history.replaceState(history.state, '', u.href);
+    } catch (e) {
+      /* the address bar is a convenience only */
+    }
+  }
+
+  /** Fetch and open one listed sample. how: 'random' (Example), 'menu' or 'link'. */
+  async function loadSample(pick, how) {
+    setNotice('Loading sample ' + pick.file + (pick.bytes ? ' (' + fmt(pick.bytes) + ' bytes)' : '') + '…');
+    const r = await fetch(SAMPLES_DIR + encodeURIComponent(pick.file));
+    if (!r.ok) throw new Error(pick.file + ': HTTP ' + r.status);
+    const bytes = await r.arrayBuffer();
+    if (importBytes(pick.file, bytes)) {
+      const about = pick.file + (pick.description ? ' — ' + pick.description : '');
+      setNotice(how === 'random' ? 'Random example: ' + about + '. Click Example again for another one.' : 'Sample: ' + about + '.');
+      setSampleParam(pick.file);
+    } else {
+      state.notice = null;
+      renderBanners();
+    }
+  }
+
+  function sampleFailed(name, e) {
+    state.importSeq++;
+    state.notice = null;
+    showError(name, new LF.ImportError('Could not load the sample: ' + e.message, [], 'The previous profile, if any, is still open.'));
   }
 
   async function loadRandomExample() {
@@ -3755,23 +3805,81 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
       const list = await fetchSampleList();
       const current = state.profile && state.profile.fileName;
       const pool = list.length > 1 ? list.filter((s) => s.file !== current) : list;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      setNotice('Loading example ' + pick.file + (pick.bytes ? ' (' + fmt(pick.bytes) + ' bytes)' : '') + '…');
-      const r = await fetch(SAMPLES_DIR + encodeURIComponent(pick.file));
-      if (!r.ok) throw new Error(pick.file + ': HTTP ' + r.status);
-      const bytes = await r.arrayBuffer();
-      if (importBytes(pick.file, bytes)) {
-        setNotice('Random example: ' + pick.file + (pick.description ? ' — ' + pick.description : '') + '. Click Example again for another one.');
-      } else {
-        state.notice = null;
-        renderBanners();
-      }
+      await loadSample(pool[Math.floor(Math.random() * pool.length)], 'random');
       return true;
     } catch (e) {
       loadBuiltinExample('Could not load the sample profiles (' + e.message + ').');
       return false;
     } finally {
       setExampleBusy(false);
+    }
+  }
+
+  /** Load the sample chosen in the Samples menu. */
+  async function loadChosenSample(file) {
+    const pick = (sampleList || []).find((s) => s.file === file);
+    if (!pick || state.exampleLoading) return false;
+    setExampleBusy(true);
+    try {
+      await loadSample(pick, 'menu');
+      return true;
+    } catch (e) {
+      sampleFailed(file, e);
+      return false;
+    } finally {
+      setExampleBusy(false);
+    }
+  }
+
+  /** Open the sample named by ?sample=<file>, if any. */
+  async function loadSampleFromUrl() {
+    let name = null;
+    try {
+      name = new URLSearchParams(location.search).get('sample');
+    } catch (e) {
+      name = null;
+    }
+    if (!name) return;
+    if (location.protocol === 'file:') {
+      setNotice('Opened from disk: the sample ' + name + ' named in the address loads only when LightFlame is served over http(s).');
+      return;
+    }
+    setExampleBusy(true);
+    try {
+      const pick = (await fetchSampleList()).find((s) => s.file === name);
+      if (pick) await loadSample(pick, 'link');
+      else setNotice('There is no sample named “' + name + '”. Choose one from the Samples menu.');
+    } catch (e) {
+      sampleFailed(name, e);
+    } finally {
+      setExampleBusy(false);
+    }
+  }
+
+  const SAMPLE_GROUPS = [
+    ['perf', 'perf script (Self by offset)'],
+    ['folded', 'Folded stacks'],
+    ['svg', 'FlameGraph SVG'],
+  ];
+
+  function sizeText(bytes) {
+    return bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1e3)) + ' KB';
+  }
+
+  /** Fill the Samples menu. It is shown only when served over http(s), where samples can load. */
+  async function initSampleMenu() {
+    if (location.protocol === 'file:') return;
+    const sel = $('sample-select');
+    try {
+      const list = await fetchSampleList();
+      for (const [ext, label] of SAMPLE_GROUPS) {
+        const items = list.filter((s) => s.file.endsWith('.' + ext));
+        if (!items.length) continue;
+        sel.append(h('optgroup', { label }, items.map((s) => h('option', { value: s.file, title: s.description || '' }, s.file + (s.bytes ? ' · ' + sizeText(s.bytes) : '')))));
+      }
+      sel.hidden = false;
+    } catch (e) {
+      /* no manifest: the menu stays hidden, and Example explains the failure when clicked */
     }
   }
 
@@ -3794,6 +3902,12 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     });
     $('example-btn').addEventListener('click', loadRandomExample);
     $('empty-example-btn').addEventListener('click', loadRandomExample);
+    const sampleSelect = $('sample-select');
+    sampleSelect.addEventListener('change', () => {
+      const file = sampleSelect.value;
+      sampleSelect.value = ''; // back to "Samples…", so the same sample can be chosen again
+      if (file) loadChosenSample(file);
+    });
 
     // Drag and drop anywhere in the window.
     let dragDepth = 0;
@@ -3935,6 +4049,8 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
       window.addEventListener('resize', scheduleDraw);
     }
     renderAll();
+    initSampleMenu();
+    loadSampleFromUrl();
   }
 
   // Test and automation hooks (no effect on normal use).
@@ -3949,6 +4065,7 @@ details.path summary { cursor: pointer; color: var(--muted); font-size: 12px; }
     resetZoom,
     runSearch,
     loadRandomExample,
+    loadChosenSample,
     views: () => ({ flameView, callersView, calleesView }),
   };
 
